@@ -2244,8 +2244,12 @@ function setHelp(on) {
 let shooting = false;
 async function takeShot() {
   if (shooting || !cur) return;
-  if (v.readyState < 2) { toast("まだ画面が出ていないので、保存できません"); return; }
   shooting = true;
+  // 移動の途中では前の場面が映っているので、移り終わるのを待つ
+  const from = cur;
+  for (let i = 0; i < 40 && v.seeking; i++) await new Promise((done) => setTimeout(done, 50));
+  if (cur !== from) { shooting = false; return; }
+  if (v.seeking || v.readyState < 2) { shooting = false; toast("まだ画面が出ていないので、保存できません"); return; }
   const target = Math.floor(v.currentTime * 1000) + "/" + enc(cur.name);
   try {
     const canvas = el("canvas"); canvas.width = v.videoWidth; canvas.height = v.videoHeight;
@@ -2259,7 +2263,8 @@ async function takeShot() {
   } catch (e) { toast("スクリーンショットを保存できません: " + e.message); }
   finally { shooting = false; }
 }
-$("bShot").onclick = takeShot;
+// 押したあとの Space を、もう 1 枚の撮影ではなく再生・停止にする
+$("bShot").onclick = (ev) => { ev.currentTarget.blur(); takeShot(); };
 $("bHelp").onclick = () => {
   const on = $("help").classList.contains("hidden");
   setHelp(on);

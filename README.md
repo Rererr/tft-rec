@@ -12,14 +12,14 @@ Teamfight Tactics の試合を自動で録画する、Windows 用の非公式ア
 
 > [!NOTE]
 > 作者の PC 1 台（Windows 11、GeForce RTX 5070、2560×1440、日本語のクライアント）でしか動作を確かめていません。
-> ビルド済みの exe はまだ配布していません。使うには、下の手順でビルドしてください。
+> 動かなかったときは、PC の構成を添えて [Issue](https://github.com/Rererr/tft-rec/issues) で教えてもらえると助かります。
 
 ## 必要なもの
 
 | | |
 |---|---|
 | OS | Windows 11。Windows 10 では、ゲームの音だけを録る機能が使えず、録画できない見込みです |
-| GPU | HEVC（H.265）のハードウェアエンコーダー。クリップの作成と古い録画の圧縮は、**NVIDIA の GPU だけ**に対応しています。AMD と Intel では録画も未確認です |
+| GPU | HEVC（H.265）のハードウェアエンコーダー。古い録画の圧縮は、**NVIDIA の GPU だけ**に対応しています。クリップは、NVIDIA が無ければ CPU で作ります。AMD と Intel では録画を確かめていません |
 | 再生 | WebView2 ランタイム（Windows 11 には最初から入っています）と、HEVC を再生できる環境。再生できないときは、Microsoft Store の「HEVC ビデオ拡張機能」を確かめてください。無いと、録画の解析も失敗します |
 | ffmpeg | クリップの作成と圧縮に使います。`winget install Gyan.FFmpeg` で入ります。録画と再生だけなら要りません |
 
@@ -27,19 +27,20 @@ Teamfight Tactics の試合を自動で録画する、Windows 用の非公式ア
 
 ## 使い方
 
-1. [Rust](https://rustup.rs/)（1.88 以降）と、Visual Studio Build Tools の「C++ によるデスクトップ開発」（Windows SDK を含むもの）を入れます。
-2. このリポジトリで `cargo build --release` を実行します。
-3. `target\release` の `tft-recorder.exe` と `tft-player.exe` を、同じフォルダーに置きます。設定と記録を exe の隣に書くので、`Program Files` のような書き込めない場所は避けてください。
-4. `tft-recorder.exe` を起動します。タスクトレイに常駐し、次の試合から録画します。
+1. [Releases](https://github.com/Rererr/tft-rec/releases) から zip を入手し、好きな場所に展開します。設定と記録を exe の隣に書くので、`Program Files` のような書き込めない場所は避けてください。
+2. `tft-recorder.exe` を起動します。タスクトレイに常駐し、次の試合から録画します。
+
+署名をしていないため、初回に「Windows によって PC が保護されました」と出ます。上の Releases から入手したことを確かめてから、「詳細情報」→「実行」を選んでください。
+zip がこのリポジトリの GitHub Actions で作られたものかどうかは、`gh attestation verify <zip> --repo Rererr/tft-rec` で確かめられます。
 
 録画は「ビデオ」フォルダーの `TFT` に入ります。一覧と設定は、トレイのアイコンか `tft-player.exe` から開きます。
 Windows の起動時に自動で始めるかどうかも、設定で選べます。
 
 ## うまく動かないとき
 
-- **録画が始まらない**: exe の隣の `tft-recorder.log` を見てください。何も書かれていなければ、試合の開始を見つけられていません。ゲームが書くログ（`%LOCALAPPDATA%\TFT\Saved\Logs\TFT.log`）で判定しているため、ゲームの更新で動かなくなることがあります。
+- **録画が始まらない**: トレイのアイコンに「!」が出ていれば、マウスを載せると理由が出ます。exe の隣の `tft-recorder.log` にも残ります。何も書かれていなければ、試合の開始を見つけられていません。ゲームが書くログ（`%LOCALAPPDATA%\TFT\Saved\Logs\TFT.log`）で判定しているため、ゲームの更新で動かなくなることがあります。
 - **印や順位が付かない**: 同じくログから読むので、ログが残っていない録画には付きません。まれに、勝った戦闘を敗北と判定することがあります。
-- **マイクを有効にすると録画できない**: マイクが見つからないと録画も始まりません。設定でマイクを切ってください。
+- **自分の声が入っていない**: マイクを使えないときは、通知を出してゲームの音だけで録画を続けます。
 - **録画中に PC が落ちた**: その試合の MP4 は再生できません。
 
 ## 共有するときの注意
@@ -63,6 +64,7 @@ Riot Games の審査や承認は受けていません。利用規約上の扱い
 ## 開発
 
 仕組みと内部の仕様は [docs/internals.md](docs/internals.md) にあります。
+ビルドには [Rust](https://rustup.rs/)（1.88 以降）と、Visual Studio Build Tools の「C++ によるデスクトップ開発」（Windows SDK を含むもの）が要ります。`cargo build --release` でできる `tft-recorder.exe` と `tft-player.exe` を、同じフォルダーに置いて使います。
 
 ```
 cargo fmt --check

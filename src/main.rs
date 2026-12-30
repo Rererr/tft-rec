@@ -33,6 +33,9 @@ use windows::core::{HSTRING, w};
 
 const TFT_EXE: &str = "TFTClient-Win64-Shipping.exe";
 const SLOW_CHECK: Duration = Duration::from_secs(5);
+/// 起動直後はログの入れ替え中で、無いことがある
+const LOG_GRACE: Duration = Duration::from_secs(60);
+const NO_LOG: &str = "TFT のログが見つからず、試合の始まりが分かりません";
 const PLAYER_EXE: &str = "tft-player.exe";
 /// tray-icon がアイコンに付ける番号は公開されていないので、通知を出すときにこの範囲を順に試す
 const TRAY_UIDS: std::ops::RangeInclusive<u32> = 1..=4;
@@ -48,6 +51,8 @@ enum Status {
 
 struct Shared {
     config: Config,
+    /// 録画は続けたまま、1 回だけ通知すること
+    notice: Option<String>,
     status: Status,
     quit: bool,
 }
@@ -81,6 +86,8 @@ struct Worker {
     logger: Logger,
     tail: LogTail,
     in_match: bool,
+    /// TFT が動いているのにログが無い状態が始まった時刻
+    log_missing_since: Option<Instant>,
     /// この試合の録画を開始しようとしたか。失敗や中断のあと毎秒やり直さないための印
     attempted: bool,
     recorder: Option<Recorder>,
@@ -107,9 +114,17 @@ impl Worker {
                 Ok(None) => {}
                 Err(e) => self.fail(format!("TFT のログを読めません: {e}")),
             }
-            if self.in_match && last_slow_check.is_none_or(|t| t.elapsed() >= SLOW_CHECK) {
+            if last_slow_check.is_none_or(|t| t.elapsed() >= SLOW_CHECK) {
                 last_slow_check = Some(Instant::now());
-                self.check_environment();
+                if self.in_match {
+                    self.check_environment();
+                } else {
+                    self.check_log();
+                }
+            }
+            if let Some(warning) = self.recorder.as_ref().and_then(Recorder::warning) {
+                self.logger.write(&warning);
+                lock(&self.shared).notice = Some(warning);
             }
             if !self.in_match {
                 self.attempted = false;
@@ -176,6 +191,25 @@ impl Worker {
             {
                 self.logger.write(&format!("エラー: {e}"));
             }
+        }
+    }
+
+    /// ログの置き場所が変わると試合の始まりに気づけないので、待ち続けずに知らせる。
+    fn check_log(&mut self) {
+        let missing = !self.tail.exists() && matches!(win::find_process(TFT_EXE), Ok(Some(_pid)));
+        if !missing {
+            // 知らせたあとでログができたら、試合待ちに戻す
+            if self.log_missing_since.take().is_some() {
+                let mut shared = lock(&self.shared);
+                if shared.status == Status::Error(NO_LOG.into()) {
+                    shared.status = Status::Waiting;
+                }
+            }
+            return;
+        }
+        let since = *self.log_missing_since.get_or_insert_with(Instant::now);
+        if since.elapsed() >= LOG_GRACE {
+            self.fail(NO_LOG.into());
         }
     }
 
@@ -279,7 +313,7 @@ fn icon(status: &Status) -> Result<Icon, String> {
 }
 
 /// トレイのアイコンから Windows の通知を出す。アイコンを隠している間は出せない。
-fn notify(tray: &TrayIcon, message: &str) -> Result<(), String> {
+fn notify(tray: &TrayIcon, title: &str, message: &str) -> Result<(), String> {
     fn fill(to: &mut [u16], text: &str) {
         // 末尾の 0 を残し、長い文は切る
         let room = to.len() - 1;
@@ -294,7 +328,7 @@ fn notify(tray: &TrayIcon, message: &str) -> Result<(), String> {
         dwInfoFlags: NIIF_WARNING,
         ..Default::default()
     };
-    fill(&mut data.szInfoTitle, "TFT を録画できません");
+    fill(&mut data.szInfoTitle, title);
     fill(&mut data.szInfo, message);
     let shown = TRAY_UIDS.into_iter().any(|id| {
         data.uID = id;
@@ -365,6 +399,7 @@ fn run(app_dir: &Path, logger: &Logger) -> Result<(), String> {
     let tray_visible = config.tray_icon;
     let shared = Arc::new(Mutex::new(Shared {
         config,
+        notice: None,
         status: Status::Waiting,
         quit: false,
     }));
@@ -385,6 +420,7 @@ fn run(app_dir: &Path, logger: &Logger) -> Result<(), String> {
         logger: Logger(logger.0.clone()),
         tail: LogTail::new(log_path),
         in_match: false,
+        log_missing_since: None,
         attempted: false,
         recorder: None,
         recording_dir: PathBuf::new(),
@@ -469,10 +505,18 @@ fn run(app_dir: &Path, logger: &Logger) -> Result<(), String> {
                     Err(e) => logger.write(&format!("エラー: 前の設定のまま続けます: {e}")),
                 }
             }
-            let (status, config) = {
-                let shared = lock(&shared);
-                (shared.status.clone(), shared.config.clone())
+            let (status, config, notice) = {
+                let mut shared = lock(&shared);
+                let notice = shared.notice.take();
+                (shared.status.clone(), shared.config.clone(), notice)
             };
+            if let Some(notice) = notice
+                && config.tray_icon
+                && config.notify_errors
+                && let Err(e) = notify(&tray, "マイクの音は入りません", &notice)
+            {
+                logger.write(&format!("エラー: {e}"));
+            }
             if status == Status::Exited {
                 unsafe { PostQuitMessage(0) };
             } else if status != shown {
@@ -483,7 +527,7 @@ fn run(app_dir: &Path, logger: &Logger) -> Result<(), String> {
                     if let Status::Error(e) = &status
                         && config.notify_errors
                     {
-                        result = result.and_then(|()| notify(&tray, e));
+                        result = result.and_then(|()| notify(&tray, "TFT を録画できません", e));
                     }
                     if let Err(e) = result {
                         logger.write(&format!("エラー: {e}"));

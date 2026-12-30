@@ -52,10 +52,10 @@ TFT（Teamfight Tactics）の試合を自動で録画する、Windows 用の常�
 
 再生画面の「クリップ」で範囲（1 秒〜10 分）を選び、`<録画フォルダー>\クリップ` に切り出す（`src/player/clips.rs`）。元の録画には書き込まない。一覧の「クリップ」に並び、再生・ファイルのコピー・元の場面への移動ができる。
 
-- 録画は HEVC なので、共有先で再生できるよう H.264 + AAC に変換する（`h264_nvenc`）。「きれい」は大きさもコマもそのまま、「10 MB 以内」は 720p・30fps で 100 秒まで。上限を超えたら、ビットレートを下げて 3 回まで作り直す。
+- 録画は HEVC なので、共有先で再生できるよう H.264 + AAC に変換する（`h264_nvenc`。使えなければ CPU の `libx264`）。「きれい」は大きさもコマもそのまま、「10 MB 以内」は 720p・30fps で 100 秒まで。上限を超えたら、ビットレートを下げて 3 回まで作り直す。
 - GPU を使うので、試合の録画中は断る。作っている途中で録画が始まったら止める。プレイヤーを閉じたときも止める。
 - 一時ファイル（`making.tmp.mp4`）に作り、長さと復号を確かめてから名前を付ける。一覧の画像は `クリップ\.thumbs` に置く。
-- 実物での確認: 録画の写しを用意し、`TFT_TEST_VIDEO=<写し> TFT_TEST_START=<秒> cargo test --release --bin tft-player real_clip -- --ignored --nocapture`。
+- 実物での確認: 録画の写しを用意し、`TFT_TEST_VIDEO=<写し> TFT_TEST_START=<秒> [TFT_TEST_CPU=1] cargo test --release --bin tft-player real_clip -- --ignored --nocapture`。
 
 ## 古い録画の自動変換
 

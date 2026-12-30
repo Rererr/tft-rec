@@ -1863,7 +1863,7 @@ function renderSettings(from) {
   const off = !c.convert_old;
   right.append(group("shrink", "古い録画を小さくする", [
     stored.ffmpeg ? null : el("div", "note warnline", "ffmpeg が見つからないため、今は小さくできません。"),
-    setRow("自動で小さくする", "試合中は動きません。残したい録画は、一覧の「変換しない」で外せます", toggle(conf("convert_old"), true)),
+    setRow("自動で小さくする", "NVIDIA の GPU が必要です。試合中は動きません。残したい録画は、一覧の「変換しない」で外せます", toggle(conf("convert_old"), true)),
     setRow("そのまま残す試合の数", "新しい順に数え、これより古い録画を小さくします", number(conf("keep_recent"), 0, 9999, 1, "試合", showWarn), { off }),
     setRow("小さくしたあとの画質", "数字は 1 時間あたりの大きさの目安", choice(conf("convert_kbps"), [1300, 2000, 3000, 5000].map((k, i) => [k, ["小", "中", "大", "特大"][i] + " " + hourly(k / 1000 + 0.2)])), { wrap: true, off }),
     setRow("TFT を閉じている間だけ動かす", "切ると、試合の合間のロビーでも動きます", toggle(conf("convert_only_when_closed")), { off }),

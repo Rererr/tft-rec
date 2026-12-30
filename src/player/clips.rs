@@ -45,6 +45,16 @@ enum Quality {
     Small,
 }
 
+/// 変換の担当。NVIDIA の GPU が無い・使えないときは CPU で作る。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Encoder {
+    Nvidia,
+    Cpu,
+}
+
+/// 試す順
+const ENCODERS: [Encoder; 2] = [Encoder::Nvidia, Encoder::Cpu];
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Order {
@@ -154,12 +164,21 @@ fn small_kbps(seconds: f64) -> f64 {
 }
 
 /// `small` は「10 MB 以内」で作るときの映像のビットレート。
-fn ffmpeg_args(order: &Order, source: &Path, small: Option<f64>, output: &Path) -> Vec<OsString> {
+fn ffmpeg_args(
+    encoder: Encoder,
+    order: &Order,
+    source: &Path,
+    small: Option<f64>,
+    output: &Path,
+) -> Vec<OsString> {
+    let gpu = encoder == Encoder::Nvidia;
     let mut args: Vec<OsString> = Vec::new();
     let mut add = |items: &[&str]| args.extend(items.iter().map(OsString::from));
     add(&["-nostdin", "-loglevel", "error", "-y"]);
     add(&["-progress", "pipe:1", "-nostats"]);
-    add(&["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"]);
+    if gpu {
+        add(&["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"]);
+    }
     add(&["-ss", &format!("{:.3}", order.start)]);
     add(&["-t", &format!("{:.3}", order.seconds()), "-i"]);
     args.push(source.into());
@@ -167,20 +186,33 @@ fn ffmpeg_args(order: &Order, source: &Path, small: Option<f64>, output: &Path) 
     add(&["-map", "0:v:0", "-map", "0:a:0?"]);
     if small.is_some() {
         // 出力側の -r で間引くと、絵が約 40 ミリ秒遅れる
-        add(&["-vf", "fps=30,scale_cuda=w=-2:h='min(720,ih)'"]);
+        let scale = if gpu { "scale_cuda" } else { "scale" };
+        add(&["-vf", &format!("fps=30,{scale}=w=-2:h='min(720,ih)'")]);
     }
-    add(&["-c:v", "h264_nvenc", "-preset", "p4", "-profile:v", "high"]);
-    add(&["-rc", "vbr", "-g", "120"]);
+    if gpu {
+        add(&["-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr"]);
+    } else {
+        add(&["-c:v", "libx264", "-preset", "veryfast"]);
+        add(&["-pix_fmt", "yuv420p"]);
+    }
+    add(&["-profile:v", "high", "-g", "120"]);
     if let Some(kbps) = small {
         add(&["-b:v", &format!("{kbps:.0}k")]);
         add(&["-maxrate", &format!("{:.0}k", kbps * 1.5)]);
         add(&["-bufsize", &format!("{:.0}k", kbps * 2.0)]);
-        add(&["-multipass", "fullres"]);
+        if gpu {
+            add(&["-multipass", "fullres"]);
+        }
         // 読む側の長さだけだと、コマの間隔を揃えるときに終わりへ数コマ余分に付く
         add(&["-t", &format!("{:.3}", order.seconds())]);
         add(&["-c:a", "aac", "-b:a", &format!("{SMALL_AUDIO_KBPS:.0}k")]);
     } else {
-        add(&["-cq", "26", "-b:v", "0", "-maxrate", "40M"]);
+        if gpu {
+            add(&["-cq", "26", "-b:v", "0"]);
+        } else {
+            add(&["-crf", "21"]);
+        }
+        add(&["-maxrate", "40M"]);
         add(&["-bufsize", "80M"]);
         // 録画のコマの間隔は一定ではない。既定のままだと丸められて、コマが捨てられる
         add(&["-fps_mode", "passthrough", "-enc_time_base", "1:60000"]);
@@ -211,6 +243,11 @@ impl Clips {
 
     /// クリップを作り、できたものを返す。終わるまで戻らない。
     pub fn make(&self, dir: &Path, body: &[u8]) -> Result<Value, String> {
+        self.make_with(&ENCODERS, dir, body)
+    }
+
+    /// `encoders` を前から試し、最初に動いたもので作る。
+    fn make_with(&self, encoders: &[Encoder], dir: &Path, body: &[u8]) -> Result<Value, String> {
         let order: Order =
             serde_json::from_slice(body).map_err(|e| format!("範囲を読み取れません: {e}"))?;
         order.check()?;
@@ -231,7 +268,15 @@ impl Clips {
         std::fs::create_dir_all(folder.join(THUMBS))
             .map_err(|e| format!("{} を作れません: {e}", folder.display()))?;
         let temp = folder.join(TEMP);
-        let result = self.build(&ffmpeg, &order, &dir.join(&order.name), &folder, &temp);
+        let source = dir.join(&order.name);
+        let mut result = Err("クリップを作る方法がありません".to_owned());
+        for &encoder in encoders {
+            // 止められていたら、次のものも始める前に同じ理由で断られる
+            result = self.build(encoder, &ffmpeg, &order, &source, &folder, &temp);
+            if result.is_ok() {
+                break;
+            }
+        }
         if result.is_err() {
             // 作り始める前に失敗していれば、もともと無い
             let _ = std::fs::remove_file(&temp);
@@ -242,6 +287,7 @@ impl Clips {
 
     fn build(
         &self,
+        encoder: Encoder,
         ffmpeg: &Path,
         order: &Order,
         source: &Path,
@@ -255,12 +301,16 @@ impl Clips {
         };
         match order.quality {
             Quality::High => {
-                self.encode(ffmpeg, &ffmpeg_args(order, source, None, temp), order)?;
+                self.encode(
+                    ffmpeg,
+                    &ffmpeg_args(encoder, order, source, None, temp),
+                    order,
+                )?;
             }
             Quality::Small => {
                 let mut kbps = small_kbps(order.seconds());
                 for attempt in 1.. {
-                    let args = ffmpeg_args(order, source, Some(kbps), temp);
+                    let args = ffmpeg_args(encoder, order, source, Some(kbps), temp);
                     self.encode(ffmpeg, &args, order)?;
                     let made = size()?;
                     if made <= SMALL_BYTES {
@@ -452,6 +502,23 @@ mod tests {
     }
 
     #[test]
+    fn the_cpu_path_never_asks_for_an_nvidia_gpu() {
+        for small in [None, Some(1000.0)] {
+            let clip = order(0.0, 10.0, Quality::High);
+            let args = ffmpeg_args(
+                Encoder::Cpu,
+                &clip,
+                Path::new("a.mp4"),
+                small,
+                Path::new("b.mp4"),
+            );
+            for word in ["cuda", "nvenc", "-cq", "multipass"] {
+                assert!(args.iter().all(|a| !a.to_string_lossy().contains(word)));
+            }
+        }
+    }
+
+    #[test]
     fn ranges_outside_the_limits_are_refused() {
         assert!(order(10.0, 40.0, Quality::High).check().is_ok());
         assert!(order(0.1, 600.1, Quality::High).check().is_ok());
@@ -517,6 +584,10 @@ mod tests {
         let source = PathBuf::from(std::env::var_os("TFT_TEST_VIDEO").unwrap());
         let dir = source.parent().unwrap();
         let start: f64 = std::env::var("TFT_TEST_START").unwrap().parse().unwrap();
+        let encoders: &[Encoder] = match std::env::var("TFT_TEST_CPU") {
+            Ok(_) => &[Encoder::Cpu],
+            Err(_) => &ENCODERS,
+        };
         tft_recorder::frames::init().unwrap();
         let original = FrameReader::open(&source).unwrap();
         for (quality, seconds) in [("high", 12.0), ("small", 30.0), ("small", 100.0)] {
@@ -526,7 +597,7 @@ mod tests {
             });
             let begun = std::time::Instant::now();
             let made = Clips::default()
-                .make(dir, body.to_string().as_bytes())
+                .make_with(encoders, dir, body.to_string().as_bytes())
                 .unwrap();
             let took = begun.elapsed().as_secs_f64();
             let name = made["name"].as_str().unwrap();

@@ -36,6 +36,10 @@ impl LogTail {
         }
     }
 
+    pub fn exists(&self) -> bool {
+        self.path.exists()
+    }
+
     /// 前回以降に追記された行から、最後に起きた開始・終了を返す。
     pub fn poll(&mut self) -> std::io::Result<Option<MatchEvent>> {
         let mut file = match File::open(&self.path) {

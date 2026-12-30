@@ -49,20 +49,25 @@ pub struct Summary {
     pub stale: u64,
 }
 
+const NO_MICROPHONE: &str = "マイクを使えないため、ゲームの音だけを録っています";
+
 pub struct Recorder {
     stop: Arc<AtomicBool>,
     thread: JoinHandle<Result<Summary, String>>,
+    /// マイクを使えず、ゲームの音だけで録っているときの理由
+    warnings: mpsc::Receiver<String>,
 }
 
 impl Recorder {
     pub fn start(config: &Config, pid: u32) -> Result<Self, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let (ready_tx, ready_rx) = mpsc::channel();
+        let (warn, warnings) = mpsc::channel();
         let thread = std::thread::spawn({
             let (config, stop) = (config.clone(), Arc::clone(&stop));
             move || {
                 let path = config.output_dir.join(file_name());
-                let mut session = Session::open(&config, pid, &path).inspect_err(|_| {
+                let mut session = Session::open(&config, pid, &path, warn).inspect_err(|_| {
                     // 開始できなかったときの空ファイルを残さない。作成前の失敗なら存在しない
                     let _ = std::fs::remove_file(&path);
                 })?;
@@ -79,7 +84,16 @@ impl Recorder {
                 _ => "録画スレッドが異常終了しました".into(),
             });
         }
-        Ok(Self { stop, thread })
+        Ok(Self {
+            stop,
+            thread,
+            warnings,
+        })
+    }
+
+    /// 録画は続いているが、知らせておくこと。同じことは 1 回だけ返す
+    pub fn warning(&self) -> Option<String> {
+        self.warnings.try_recv().ok()
     }
 
     /// 録画スレッドが自分から止まったか（＝失敗）
@@ -113,6 +127,7 @@ struct Session {
     capture: Capture,
     game: AudioCapture,
     microphone: Option<AudioCapture>,
+    warn: mpsc::Sender<String>,
     /// マイクの音量（%）
     mic_volume: i32,
     converter: Converter,
@@ -128,7 +143,12 @@ struct Session {
 }
 
 impl Session {
-    fn open(config: &Config, pid: u32, path: &Path) -> Result<Self, String> {
+    fn open(
+        config: &Config,
+        pid: u32,
+        path: &Path,
+        warn: mpsc::Sender<String>,
+    ) -> Result<Self, String> {
         unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok() }
             .context("COM を初期化できません")?;
         unsafe { MFStartup(MF_VERSION, MFSTARTUP_LITE) }
@@ -151,7 +171,13 @@ impl Session {
         let microphone = config
             .microphone
             .then(|| AudioCapture::start(Source::Microphone(config.mic_device.clone()), epoch))
-            .transpose()?;
+            .and_then(|started| {
+                started
+                    .inspect_err(|e| {
+                        let _ = warn.send(format!("{NO_MICROPHONE}: {e}"));
+                    })
+                    .ok()
+            });
         let capture = Capture::new(&device, window, config.capture_cursor)
             .context("画面のキャプチャを開始できません")?;
         Ok(Self {
@@ -161,6 +187,7 @@ impl Session {
             capture,
             game,
             microphone,
+            warn,
             mic_volume: config.mic_volume as i32,
             converter,
             writer,
@@ -181,11 +208,13 @@ impl Session {
                 self.write_frame(&frame).context("映像を書き込めません")?;
             }
             self.write_audio(win::now_100ns() - self.epoch - AUDIO_DELAY, AUDIO_CHUNK)?;
-            let failed = std::iter::once(&mut self.game)
-                .chain(&mut self.microphone)
-                .find_map(AudioCapture::failure);
-            if let Some(e) = failed {
+            if let Some(e) = self.game.failure() {
                 return Err(format!("録音が途中で止まりました: {e}"));
+            }
+            // 途中でマイクを抜かれても、映像とゲームの音は残す
+            if let Some(e) = self.microphone.as_mut().and_then(AudioCapture::failure) {
+                self.microphone = None;
+                let _ = self.warn.send(format!("{NO_MICROPHONE}: {e}"));
             }
         }
         Ok(())

@@ -74,7 +74,11 @@ impl Order {
 
 /// ごみ箱を使える場所か。共有フォルダーや USB メモリーでは、確認も出ずに完全に消えることがある。
 fn has_recycle_bin(dir: &Path) -> bool {
-    let full = std::path::absolute(dir).unwrap_or_else(|_| dir.to_owned());
+    let full = match dir.canonicalize() {
+        // リンクの先が別のドライブや共有フォルダーのことがある
+        Ok(full) => full,
+        Err(_) => return false,
+    };
     let mut root = std::path::PathBuf::new();
     root.extend(full.components().take(2));
     unsafe { GetDriveTypeW(&HSTRING::from(root.as_path())) == DRIVE_FIXED }

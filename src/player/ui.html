@@ -1312,10 +1312,10 @@ function scoreItem(iconName, n, title) {
 function renderList() {
   const grid = $("grid"); grid.replaceChildren();
   const showClips = tab === "clips";
-  $("empty").classList.toggle("hidden", showClips || entries.length > 0);
+  $("empty").classList.toggle("hidden", listError === "" && (showClips || entries.length > 0));
   $("emptyLead").textContent = listError ? "録画の保存先を開けません" : "録画がまだありません";
   $("emptyNote").textContent = listError || "TFT の試合が終わると、ここに並びます。";
-  $("noClips").classList.toggle("hidden", !showClips || clips.length > 0);
+  $("noClips").classList.toggle("hidden", !showClips || clips.length > 0 || listError !== "");
   $("analyzeAll").classList.toggle("hidden", showClips); $("openFolder").classList.toggle("hidden", showClips && !clips.length);
   renderPicked();
   if (showClips) { grid.append(...clips.map(clipCard)); return; }

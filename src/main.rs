@@ -39,6 +39,7 @@ const RETRY_FIRST: Duration = Duration::from_secs(15);
 const RETRY_LONGEST: Duration = Duration::from_secs(120);
 /// 起動直後はログの入れ替え中で、無いことがある
 const LOG_GRACE: Duration = Duration::from_secs(60);
+const UNREADABLE_LOG: &str = "TFT のログを読めません";
 const NO_LOG: &str = "TFT のログが見つからず、試合の始まりが分かりません";
 const PLAYER_EXE: &str = "tft-player.exe";
 /// tray-icon がアイコンに付ける番号は公開されていないので、通知を出すときにこの範囲を順に試す
@@ -146,8 +147,8 @@ impl Worker {
             let was_in_match = self.in_match;
             match self.tail.poll() {
                 Ok(Some(event)) => self.in_match = event == MatchEvent::Started,
-                Ok(None) => {}
-                Err(e) => self.fail(format!("TFT のログを読めません: {e}")),
+                Ok(None) => self.recovered(UNREADABLE_LOG),
+                Err(e) => self.fail(format!("{UNREADABLE_LOG}: {e}")),
             }
             if last_slow_check.is_none_or(|t| t.elapsed() >= SLOW_CHECK) {
                 last_slow_check = Some(Instant::now());
@@ -247,16 +248,21 @@ impl Worker {
         if !missing {
             // 知らせたあとでログができたら、試合待ちに戻す
             if self.log_missing_since.take().is_some() {
-                let mut shared = lock(&self.shared);
-                if shared.status == Status::Error(NO_LOG.into()) {
-                    shared.status = Status::Waiting;
-                }
+                self.recovered(NO_LOG);
             }
             return;
         }
         let since = *self.log_missing_since.get_or_insert_with(Instant::now);
         if since.elapsed() >= LOG_GRACE {
             self.fail(NO_LOG.into());
+        }
+    }
+
+    /// `problem` で始まる失敗を表示していたら、試合待ちに戻す。
+    fn recovered(&self, problem: &str) {
+        let mut shared = lock(&self.shared);
+        if matches!(&shared.status, Status::Error(e) if e.starts_with(problem)) {
+            shared.status = Status::Waiting;
         }
     }
 

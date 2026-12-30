@@ -94,7 +94,12 @@ impl Recorder {
                 let _ = ready_tx.send(());
                 let result = session.run(&stop);
                 // 途中で失敗しても、そこまでの映像を再生できる形で残す
+                let empty = session.frames == 0;
                 let summary = session.finish();
+                if empty {
+                    // 再生できないファイルを、やり直すたびに増やさない
+                    let _ = std::fs::remove_file(&path);
+                }
                 match (result, summary) {
                     (Err(failure), Ok(summary)) => Ok(Summary {
                         failure: Some(failure),
@@ -239,13 +244,14 @@ impl Session {
     fn run(&mut self, stop: &AtomicBool) -> Result<(), String> {
         while !stop.load(Ordering::Relaxed) {
             unsafe { WaitForSingleObject(self.capture.arrived, 50) };
-            if self.slept() {
+            let now = win::now_100ns() - self.epoch;
+            if self.slept(now) {
                 return Ok(());
             }
             if let Some(frame) = self.capture.latest() {
                 self.write_frame(&frame).context("映像を書き込めません")?;
             }
-            self.write_audio(win::now_100ns() - self.epoch - AUDIO_DELAY, AUDIO_CHUNK)?;
+            self.write_audio(now - AUDIO_DELAY, AUDIO_CHUNK)?;
             // 途中でマイクを抜かれても、映像と残りの音は録り続ける
             let warn = &self.warn;
             self.tracks.retain_mut(|track| {
@@ -265,8 +271,8 @@ impl Session {
     }
 
     /// 音は休まず書いているので、長く空いたのは PC がスリープしていたとき。録画はそこで終える。
-    fn slept(&self) -> bool {
-        win::now_100ns() - self.epoch - self.written() > MAX_GAP_SECONDS * SECOND
+    fn slept(&self, now: i64) -> bool {
+        now - self.written() > MAX_GAP_SECONDS * SECOND
     }
 
     fn write_frame(&mut self, frame: &Direct3D11CaptureFrame) -> windows::core::Result<()> {
@@ -338,9 +344,10 @@ impl Session {
     }
 
     fn finish(mut self) -> Result<Summary, String> {
-        let end = match self.slept() {
+        let now = win::now_100ns() - self.epoch;
+        let end = match self.slept(now) {
             true => self.written(),
-            false => win::now_100ns() - self.epoch,
+            false => now,
         };
         // 最後の音が届くのを待ってから締める
         std::thread::sleep(std::time::Duration::from_nanos(AUDIO_DELAY as u64 * 100));

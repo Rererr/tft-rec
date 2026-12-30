@@ -18,7 +18,7 @@ Teamfight Tactics の試合を自動で録画する、Windows 用の非公式ア
 
 | | |
 |---|---|
-| OS | Windows 11。Windows 10 では、ゲームの音だけを録る機能が使えず、録画できない見込みです |
+| OS | Windows 11。Windows 10 では、ゲームの音だけを録る機能が使えず、音の無い録画になる見込みです |
 | GPU | HEVC（H.265）のハードウェアエンコーダー。古い録画の圧縮は、**NVIDIA の GPU だけ**に対応しています。クリップは、NVIDIA が無ければ CPU で作ります。AMD と Intel では録画を確かめていません |
 | 再生 | WebView2 ランタイム（Windows 11 には最初から入っています）と、HEVC を再生できる環境。再生できないときは、Microsoft Store の「HEVC ビデオ拡張機能」を確かめてください。無いと、録画の解析も失敗します |
 | ffmpeg | クリップの作成と圧縮に使います。`winget install Gyan.FFmpeg` で入ります。録画と再生だけなら要りません |

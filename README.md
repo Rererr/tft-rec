@@ -27,6 +27,8 @@ Teamfight Tactics の試合を自動で録画する、Windows 用の非公式ア
 
 ## 使い方
 
+> **exe の配布は準備中です。** Releases にはまだ何もありません。いま使うには、[開発](#開発)の手順でビルドしてください。
+
 1. [Releases](https://github.com/Rererr/tft-rec/releases) から zip を入手し、好きな場所に展開します。設定と記録を exe の隣に書くので、`Program Files` のような書き込めない場所は避けてください。
 2. `tft-recorder.exe` を起動します。タスクトレイに常駐し、次の試合から録画します。
 

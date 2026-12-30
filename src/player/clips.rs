@@ -537,7 +537,7 @@ mod tests {
             let gray = |frame: &tft_recorder::frames::Frame| -> Vec<f64> {
                 // 大きさが違っても比べられるよう、160x90 の升目ごとの平均にする
                 let mut cells = vec![(0.0, 0.0); 160 * 90];
-                for (i, pixel) in frame.bgra.chunks_exact(4).enumerate() {
+                for (i, pixel) in frame.bgra.as_chunks::<4>().0.iter().enumerate() {
                     let (x, y) = (i % frame.width, i / frame.width);
                     let cell = &mut cells[y * 90 / frame.height * 160 + x * 160 / frame.width];
                     cell.0 += pixel[..3].iter().map(|&b| f64::from(b)).sum::<f64>() / 3.0;

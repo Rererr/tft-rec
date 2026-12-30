@@ -28,6 +28,11 @@ jobs:
         run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
       - run: cargo test --locked
       - run: cargo build --locked --release
+      - name: Check that the exe files need no Visual C++ runtime
+        run: |
+          if grep -aqi "vcruntime140" target/release/tft-recorder.exe target/release/tft-player.exe; then
+            echo "::error::vcruntime140.dll is required"; exit 1
+          fi
       - name: Package
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)

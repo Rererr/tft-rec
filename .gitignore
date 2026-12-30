@@ -1,0 +1,7 @@
+/target
+/app
+/app-backup*
+# 実行すると exe の隣にできるもの
+config.toml
+*.log
+*.mp4

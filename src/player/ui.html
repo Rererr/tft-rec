@@ -1,0 +1,2247 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>TFT 録画</title>
+<style>
+  /* ドット調の見た目。色は :root の変数だけで決める（直書きしない）。
+     大きさは規則から決める。小さい配置 / 大きい配置（:root.big、幅 1800px かつ高さ 1000px 以上）の順に書く。
+       文字: 本文 14 / 18px、補助 12 / 16px。ドット文字は小さい配置が DotGothic16 の 16 / 32px、大きい配置が Ark Pixel 12px の 24 / 36 / 60px（どちらも SIL OFL 1.1、数字の 0 は斜線なし）
+       操作用アイコン・主役のマーク（一覧・凡例）: 16 / 24px。タイムラインのマークだけ 16 / 32px
+       部品の高さ: 標準 32 / 44、再生 40 / 56、小型 24 / 32（この 3 種類だけ。アイコンだけのボタンは正方形）
+       余白: 4 / 8 / 12 / 16 / 24px だけ。ドット 1 マス（--px）= 1 / 2px。角の欠けは全部品で同じ 2 マス */
+  @font-face { font-family:"DotGothic16"; src:url("/font/dot.woff2") format("woff2"); font-display:block; }
+  @font-face { font-family:"ArkPixel"; src:url("/font/ark.woff2") format("woff2"); font-display:block; }
+  :root {
+    color-scheme: dark;
+    --bg:#16151A; --surface:#1E1D24; --surface2:#282630; --line:#3A3743;
+    --text:#EDE8DF; --sub:#A29CA8;
+    --aug:#D8B36A; --aug-d:#8A6A34; --aug-l:#F3DDA6;
+    --def:#E0697A; --def-d:#8C3A4A; --def-l:#F6A9B0;
+    --ok:#7FB8AD; --ok-d:#3F6A64; --ok-l:#B9E0D7;
+    --mute:#A29CA8; --mute-d:#625D6B; --mute-l:#CFC9D4;
+    --ink:#0E0D12; --hi:#FFF9EC; --shadow:#0A090D;
+    --prep:#2C2A34; --combat:#4A4654; --hover:#34313D;
+    --ui:"Yu Gothic UI","Segoe UI",sans-serif; --dot:"DotGothic16","Yu Gothic UI",monospace;
+    --dur:100ms;
+    --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px;
+    --px:1px;
+    --fs:14px; --lh:20px; --fs-s:12px; --lh-s:16px; --fs-bs:12px;
+    --d1:16px; --d1l:20px; --d2:32px; --d2l:36px; --d3:32px; --d3l:36px; --d-unit:16px;
+    --ic:16px; --ic-tl:16px; --ic-logo:32px; --word:2px; --ic-deco:32px;
+    --bh:32px; --bh-hero:40px; --bh-sm:24px; --chk:16px;
+    --side-w:340px; --card-min:320px; --lab-w:40px; --vol-w:96px; --speed-w:64px; --set-w:1280px;
+    --tl-h:92px; --lane0:22px; --lane1:4px; --band-top:44px; --band-h:16px; --track-top:64px; --head-top:38px; --head-h:32px; --lab-top:70px; --st-h:26px;
+  }
+  :root.big {
+    --px:2px;
+    --fs:18px; --lh:24px; --fs-s:16px; --lh-s:20px; --fs-bs:18px;
+    --dot:"ArkPixel","Yu Gothic UI",monospace;
+    --d1:24px; --d1l:32px; --d2:36px; --d2l:48px; --d3:60px; --d3l:80px; --d-unit:36px;
+    --ic:24px; --ic-tl:32px; --ic-logo:48px; --word:3px; --ic-deco:48px;
+    --bh:44px; --bh-hero:56px; --bh-sm:32px; --chk:20px;
+    --side-w:520px; --card-min:560px; --lab-w:56px; --vol-w:144px; --speed-w:88px; --set-w:1680px;
+    --tl-h:126px; --lane0:34px; --lane1:0px; --band-top:68px; --band-h:24px; --track-top:96px; --head-top:62px; --head-h:40px; --lab-top:98px; --st-h:34px;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:var(--fs)/var(--lh) var(--ui); }
+  .hidden { display:none !important; }
+  .muted { color:var(--sub); }
+  .aux { font-size:var(--fs-s); line-height:var(--lh-s); }
+  /* ドット文字。ClearType の色にじみを避けるため、合成レイヤーに載せて灰色の階調で描く */
+  .dot { font-family:var(--dot); font-weight:400; letter-spacing:0; will-change:transform; font-size:var(--d1); line-height:var(--d1l); }
+  .dot.t2 { font-size:var(--d2); line-height:var(--d2l); }
+  .dot.t3 { font-size:var(--d3); line-height:var(--d3l); }
+  /* アイコン。操作用と主役のマークは 16 格子（小）と 12 格子（大、2 倍）を切り替える。ほかは 16 格子の整数倍 */
+  .ic { display:inline-block; flex:0 0 auto; vertical-align:middle; }
+  .ic svg { display:block; width:100%; height:100%; image-rendering:pixelated; }
+  .ic.op, .ic.mark { width:var(--ic); height:var(--ic); }
+  .ic.op .g12, .ic.mark .g12 { display:none; }
+  :root.big .ic.op .g16, :root.big .ic.mark .g16 { display:none; }
+  :root.big .ic.op .g12, :root.big .ic.mark .g12 { display:block; }
+  .ic.tl { width:var(--ic-tl); height:var(--ic-tl); }
+  .ic.logo { width:var(--ic-logo); height:var(--ic-logo); }
+  /* 見出し「TFT 録画」。フォントでは英字と漢字の幅・太さ・高さが揃わないので、1 枚のドット絵にしている（1 マス 2 / 3px。漢字は Ark Pixel の字形。下の 1 行は、上下中央に置いたとき位置を整数にするための空き） */
+  .word { display:block; flex:0 0 auto; width:calc(var(--word) * 52); height:calc(var(--word) * 12); }
+  .ic.deco { width:var(--ic-deco); height:var(--ic-deco); }
+  .thumb .ic.deco { opacity:.5; }
+  :focus-visible { outline:calc(var(--px) * 2) solid var(--ok); outline-offset:calc(var(--px) * 2); }
+
+  /* 角を階段状に欠いた枠（全部品で同じ 2 マス）。--fill と --edge で色を決める。影はぼかさず単色でずらす */
+  .frame { --fc:calc(var(--px) * 2); --fh:var(--px); --fill:var(--surface); --edge:var(--line); --lift:calc(var(--px) * 2);
+    --cut:polygon(0 var(--fc), var(--fh) var(--fc), var(--fh) var(--fh), var(--fc) var(--fh), var(--fc) 0,
+      calc(100% - var(--fc)) 0, calc(100% - var(--fc)) var(--fh), calc(100% - var(--fh)) var(--fh), calc(100% - var(--fh)) var(--fc), 100% var(--fc),
+      100% calc(100% - var(--fc)), calc(100% - var(--fh)) calc(100% - var(--fc)), calc(100% - var(--fh)) calc(100% - var(--fh)), calc(100% - var(--fc)) calc(100% - var(--fh)), calc(100% - var(--fc)) 100%,
+      var(--fc) 100%, var(--fc) calc(100% - var(--fh)), var(--fh) calc(100% - var(--fh)), var(--fh) calc(100% - var(--fc)), 0 calc(100% - var(--fc)));
+    position:relative; isolation:isolate; background:none; filter:drop-shadow(0 var(--lift) 0 var(--shadow)); }
+  .frame::before, .frame::after { content:""; position:absolute; z-index:-1; clip-path:var(--cut); pointer-events:none; }
+  .frame::before { inset:0; background:var(--edge); }
+  .frame::after { inset:var(--px); background:var(--fill); }
+  .frame.flat { --lift:0px; }
+
+  button { font:inherit; color:var(--text); }
+  /* 操作部品。高さは標準 / 再生（.hero）/ 小型（.sm）の 3 種類。アイコンだけのもの（.icon）は正方形 */
+  .btn { border:0; margin:0; padding:0 var(--s3); height:var(--bh); min-width:var(--bh); cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:var(--s2);
+    white-space:nowrap; --fill:var(--surface2); transition:transform var(--dur) steps(2,end); }
+  :root.big .btn { padding:0 var(--s4); }
+  .btn:hover { --fill:var(--hover); --edge:var(--sub); }
+  .btn:active { transform:translateY(var(--px)); --lift:var(--px); }
+  .btn:disabled { opacity:.45; cursor:default; transform:none; --lift:calc(var(--px) * 2); }
+  .btn.icon { padding:0; width:var(--bh); }
+  .btn.hero { height:var(--bh-hero); min-width:var(--bh-hero); }
+  .btn.hero.icon { width:var(--bh-hero); }
+  .btn.sm { height:var(--bh-sm); min-width:var(--bh-sm); padding:0 var(--s2); font-size:var(--fs-bs); line-height:var(--lh-s); }
+  .btn.sm.icon { padding:0; width:var(--bh-sm); }
+  .btn.primary { --fill:var(--ok-d); --edge:var(--ok); }
+  .btn.primary:hover { --fill:var(--ok-d); --edge:var(--ok-l); }
+  .btn.on { --edge:var(--ok); }
+  .btn .ic { color:var(--text); }
+  .btn.primary .ic { color:var(--ok-l); }
+
+  /* 一覧 */
+  #list > header { display:flex; align-items:center; gap:var(--s3); padding:var(--s3) var(--s5); background:var(--surface); border-bottom:var(--px) solid var(--line); box-shadow:0 calc(var(--px) * 2) 0 var(--shadow); }
+  #list h1 { margin:0; display:flex; align-items:center; gap:var(--s3); font-weight:400; }
+  #tabs { display:flex; gap:var(--s1); margin-right:auto; }
+  #tabs .btn[aria-pressed=true] { --fill:var(--ok-d); --edge:var(--ok); }
+  #folderInfo { max-width:26vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(var(--card-min),1fr)); gap:var(--s5); padding:var(--s5); align-items:start; }
+  .card { padding:var(--s2); display:flex; flex-direction:column; gap:var(--s2); }
+  .card:hover { --edge:var(--ok-d); }
+  .card .open { display:flex; flex-direction:column; gap:var(--s2); width:100%; margin:0; padding:0; border:0; background:none; text-align:left; cursor:pointer; }
+  .card .open:focus-visible { outline-offset:calc(var(--px) * 2); }
+  .thumb { display:flex; align-items:center; justify-content:center; flex-direction:column; gap:var(--s2); aspect-ratio:16/9; width:100%; background:var(--bg); box-shadow:0 0 0 var(--px) var(--ink); color:var(--sub); font-size:var(--fs-s); line-height:var(--lh-s); position:relative; overflow:hidden; }
+  .thumb img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:block; }
+  .card .open:hover .thumb { box-shadow:0 0 0 var(--px) var(--ok-d); }
+  .plate { position:absolute; left:var(--s2); bottom:var(--s2); display:flex; align-items:center; gap:var(--s3); padding:var(--s1) var(--s3); --fill:var(--surface2); --edge:var(--mute-d); color:var(--text); }
+  .plate .t3 { position:relative; top:calc(var(--px) * -1); } /* 数字の字形は枠の中心より下寄り。王冠・「位」と中心を揃える */
+  .plate .unit { color:var(--sub); font-size:var(--d-unit); line-height:var(--d1l); }
+  .plate.first { --edge:var(--aug); }
+  .chip { position:absolute; right:var(--s2); bottom:var(--s2); padding:var(--s1) var(--s2); --fill:var(--ink); --edge:var(--line); }
+  .card .date { display:flex; align-items:center; justify-content:space-between; gap:var(--s2); padding:0 var(--s1); }
+  .card .date .path { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .card .date .size { color:var(--sub); font-size:var(--fs-s); line-height:var(--lh-s); }
+  /* カードの情報は 2 行に固定。1 行目: 日時とサイズ。2 行目: 左に敗北数・状態、右に解析・変換しない・フォルダー。失敗の理由だけ 3 行目 */
+  .meta { display:flex; align-items:center; flex-wrap:wrap; gap:var(--s1) var(--s3); padding:0 var(--s1); min-height:var(--bh-sm); }
+  .info { display:flex; align-items:center; gap:var(--s3); min-width:0; }
+  .score { display:flex; align-items:center; gap:var(--s3); }
+  .score span { display:inline-flex; align-items:center; gap:var(--s2); }
+  .info .item { display:inline-flex; align-items:center; gap:var(--s2); color:var(--sub); }
+  .info .item.busy { color:var(--text); }
+  .info .item.good { color:var(--ok); }
+  .info .item.bad { color:var(--def); }
+  .act { display:flex; align-items:center; gap:var(--s2); margin-left:auto; }
+  .act label { color:var(--sub); display:flex; align-items:center; gap:var(--s2); font-size:var(--fs-s); line-height:var(--lh-s); cursor:pointer; }
+  .note { font-size:var(--fs-s); line-height:var(--lh-s); color:var(--sub); word-break:break-all; padding-left:var(--s2); margin:0 var(--s1); border-left:calc(var(--px) * 2) solid var(--mute-d); }
+  input[type=checkbox] { appearance:none; width:var(--chk); height:var(--chk); margin:0; background:var(--surface2); box-shadow:inset 0 0 0 var(--px) var(--mute-d); cursor:pointer; flex:0 0 auto; }
+  input[type=checkbox]:checked { background:var(--ok); box-shadow:inset 0 0 0 var(--px) var(--ok-l), inset 0 0 0 calc(var(--px) * 2) var(--surface2); }
+  input[type=checkbox]:disabled { opacity:.45; cursor:default; }
+  #about { max-width:var(--set-w); margin:var(--s5) auto 0; color:var(--sub); font-size:var(--fs-s); }
+  #about p { margin:var(--s2) 0 0; }
+  /* 選んで消す */
+  .card { position:relative; }
+  .card.picked { --edge:var(--ok); }
+  .pick { position:absolute; left:var(--s2); top:var(--s2); width:var(--bh); height:var(--bh); display:flex; align-items:center; justify-content:center; background:rgb(14 13 18 / .72); cursor:pointer; z-index:1; }
+  .pick:hover { background:var(--ink); }
+  .btn.danger { --fill:var(--def-d); --edge:var(--def); }
+  .btn.danger:hover { --fill:var(--def-d); --edge:var(--def-l); }
+  #pickBar { position:sticky; top:0; z-index:3; display:flex; align-items:center; gap:var(--s3); padding:var(--s2) var(--s5); background:var(--surface2); border-bottom:var(--px) solid var(--ok); }
+  #pickText { margin-right:auto; }
+  #ask { border:0; padding:var(--s5); max-width:min(90vw, calc(var(--fs) * 34)); color:var(--text); background:var(--surface); box-shadow:0 0 0 var(--px) var(--mute-d), 0 calc(var(--px) * 4) 0 var(--px) var(--ink); }
+  #ask::backdrop { background:rgb(14 13 18 / .7); }
+  #ask p { margin:var(--s3) 0 0; color:var(--sub); }
+  #ask ul { margin:var(--s3) 0 0; padding:0; list-style:none; max-height:30vh; overflow:auto; }
+  #ask li { overflow-wrap:anywhere; }
+  #ask .foot { display:flex; justify-content:flex-end; gap:var(--s3); margin-top:var(--s5); }
+  #empty, #noClips { padding:calc(var(--s5) * 3) var(--s4); display:flex; flex-direction:column; align-items:center; gap:var(--s3); text-align:center; color:var(--sub); }
+  #empty .lead, #noClips .lead { color:var(--text); }
+
+  /* 再生画面 */
+  #watch { display:grid; grid-template-columns:minmax(0,1fr) var(--side-w); grid-template-rows:auto minmax(0,1fr); height:100vh; }
+  #watch .top { grid-column:1 / 3; display:flex; align-items:center; gap:var(--s3); padding:var(--s2) var(--s4); background:var(--surface); border-bottom:var(--px) solid var(--line); box-shadow:0 calc(var(--px) * 2) 0 var(--shadow); position:relative; z-index:2; }
+  #reveal { margin-left:auto; }
+  #stage { display:flex; flex-direction:column; min-height:0; padding:var(--s2) var(--s4) var(--s3); gap:var(--s3); }
+  #videoWrap { flex:1 1 auto; min-height:0; background:var(--ink); box-shadow:0 0 0 var(--px) var(--line), 0 calc(var(--px) * 2) 0 var(--px) var(--shadow); display:flex; }
+  video { width:100%; height:100%; object-fit:contain; background:var(--ink); }
+  #controls { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2) var(--s4); flex:0 0 auto; }
+  #controls .grp { display:flex; align-items:center; gap:var(--s2); }
+  #controls .spacer { flex:1 1 auto; }
+  #timeText { white-space:nowrap; color:var(--text); }
+  #timeText .total { color:var(--sub); font-size:var(--d1); }
+  #speedLabel { min-width:var(--speed-w); }
+  #vol { appearance:none; width:var(--vol-w); height:var(--ic); background:transparent; margin:0; cursor:pointer; }
+  #vol::-webkit-slider-runnable-track { height:calc(var(--px) * 4); background:var(--prep); box-shadow:0 0 0 var(--px) var(--ink), 0 0 0 calc(var(--px) * 2) var(--line); }
+  #vol::-webkit-slider-thumb { appearance:none; width:calc(var(--px) * 4); height:calc(var(--px) * 12); margin-top:calc(var(--px) * -4); background:var(--ok); box-shadow:0 0 0 var(--px) var(--ink); }
+  #timeline { position:relative; height:var(--tl-h); flex:0 0 auto; cursor:pointer; user-select:none; --fill:var(--surface); }
+  #tlBand { position:absolute; left:0; right:0; top:var(--band-top); height:var(--band-h); background:var(--prep); box-shadow:0 0 0 var(--px) var(--ink), 0 0 0 calc(var(--px) * 2) var(--line); overflow:hidden; }
+  .seg { position:absolute; top:0; bottom:0; }
+  .seg.combat { background:var(--combat); }
+  .seg.aug { background:var(--aug-d); box-shadow:inset 0 calc(var(--px) * 2) 0 var(--aug); }
+  .seg.def { background:var(--def-d); box-shadow:inset 0 calc(var(--px) * 2) 0 var(--def); }
+  .seg.unk { box-shadow:inset 0 calc(var(--px) * -3) 0 var(--sub); }
+  .rt { position:absolute; top:0; bottom:0; width:var(--px); background:var(--bg); }
+  #tlProg { position:absolute; left:0; top:var(--track-top); height:calc(var(--px) * 3); background:var(--ok); }
+  #tlTrack { position:absolute; left:0; right:0; top:var(--track-top); height:calc(var(--px) * 3); background:var(--line); }
+  .st { position:absolute; top:var(--band-top); height:var(--st-h); width:calc(var(--px) * 2); margin-left:calc(var(--px) * -1); background:var(--sub); pointer-events:none; }
+  .stl { position:absolute; top:var(--lab-top); color:var(--sub); pointer-events:none; padding-left:var(--s1); }
+  #head { position:absolute; top:var(--head-top); height:var(--head-h); width:calc(var(--px) * 2); margin-left:calc(var(--px) * -1); background:var(--ok); pointer-events:none; z-index:3; }
+  #head::before { content:""; position:absolute; left:calc(var(--px) * -3); top:0; width:calc(var(--px) * 8); height:calc(var(--px) * 8); background:var(--ok-l); box-shadow:0 0 0 var(--px) var(--ink); }
+  .mk { position:absolute; width:var(--ic-tl); height:var(--ic-tl); margin:0; padding:0; border:0; background:none; cursor:pointer; transform:translateX(calc(var(--ic-tl) / -2)); transition:transform var(--dur) steps(2,end); z-index:1; }
+  .mk .ic { display:block; }
+  .mk:hover, .mk:focus-visible { transform:translate(calc(var(--ic-tl) / -2), calc(var(--px) * -2)); z-index:4; }
+  .mk:active { transform:translate(calc(var(--ic-tl) / -2), calc(var(--px) * 2)); }
+  #tip { position:fixed; z-index:10; pointer-events:none; padding:var(--s1) var(--s3); display:flex; align-items:center; gap:var(--s2); white-space:nowrap; --fill:var(--ink); --edge:var(--sub); }
+  /* 凡例とキーの説明は控えめに（? で開閉）。凡例はマークと文字の大きさの比を保つため本文の大きさ */
+  #help { display:flex; flex-direction:column; gap:var(--s2); }
+  #legend { display:flex; flex-wrap:wrap; gap:var(--s1) var(--s4); color:var(--sub); align-items:center; }
+  #legend span { display:inline-flex; align-items:center; gap:var(--s2); }
+  #legend .bandkey { width:calc(var(--px) * 16); height:calc(var(--px) * 8); box-shadow:0 0 0 var(--px) var(--ink); }
+  #keys { color:var(--sub); font-size:var(--fs-s); line-height:calc(var(--lh-s) + var(--s2)); }
+  .key + .key { margin-left:var(--s1); }
+  .kk { display:inline-block; white-space:nowrap; margin-right:var(--s3); }
+  .key { display:inline-block; min-width:calc(var(--lh-s) + var(--s1)); padding:0 var(--s1); margin:0; text-align:center; font:var(--fs-s)/var(--lh-s) var(--ui); color:var(--text); background:var(--surface2); border:var(--px) solid var(--line); border-bottom-width:calc(var(--px) * 3); }
+  #side { border-left:var(--px) solid var(--line); overflow:auto; padding:var(--s3) var(--s3) var(--s5); background:var(--surface); }
+  #side h2 { margin:var(--s4) 0 var(--s2); padding-bottom:var(--s2); border-bottom:var(--px) solid var(--line); display:flex; align-items:center; gap:var(--s2); font-weight:400; color:var(--text); }
+  #side h2:first-child, #side #banner + h2 { margin-top:0; }
+  #side h2 .btn { margin-left:auto; }
+  .row { display:grid; grid-template-columns:var(--ic) var(--lab-w) minmax(0,1fr) auto; gap:var(--s1) var(--s2); padding:var(--s1) var(--s2); cursor:pointer; align-items:center; border-left:calc(var(--px) * 2) solid transparent; min-height:calc(var(--ic) + var(--s2)); }
+  .row:hover { background:var(--hover); }
+  .row.current { background:var(--surface2); border-left-color:var(--ok); }
+  .row > span:first-child { display:flex; align-items:center; }
+  /* 24px のドット数字は字形が下寄りなので、大きい配置だけマークを 1 ドット下げて数字の中心に合わせる */
+  :root.big .row > span:first-child .ic, :root.big #side h2 > .ic, :root.big .score .ic { position:relative; top:var(--px); }
+  .row .l { color:var(--text); }
+  .row .t { color:var(--sub); font-variant-numeric:tabular-nums; font-size:var(--fs-s); line-height:var(--lh-s); }
+  #side .line { display:flex; align-items:center; gap:var(--s2); margin-top:var(--s2); color:var(--sub); }
+  #banner { margin:0 0 var(--s4); padding:var(--s3); --fill:var(--surface2); --edge:var(--mute-d); }
+  #banner.bad { --edge:var(--def-d); }
+  #banner .head { display:flex; gap:var(--s2); align-items:flex-start; }
+  #banner .btn { margin-top:var(--s3); }
+  .gauge { height:calc(var(--px) * 8); margin-top:var(--s3); background:var(--prep); box-shadow:0 0 0 var(--px) var(--ink), 0 0 0 calc(var(--px) * 2) var(--line); }
+  .gauge div { height:100%; width:0; background:repeating-linear-gradient(90deg, var(--ok) 0 calc(var(--px) * 6), transparent calc(var(--px) * 6) calc(var(--px) * 8)); }
+  #toast { position:fixed; left:50%; top:var(--s4); transform:translateX(-50%); padding:var(--s2) var(--s4); pointer-events:none; opacity:0; transition:opacity var(--dur) steps(2,end); z-index:5; --fill:var(--ink); --edge:var(--ok-d); }
+  #toast.on { opacity:1; }
+  .note.pad { margin-top:var(--s3); }
+  #side .clipname { word-break:break-all; }
+  #side .clipname ~ .btn { margin-top:var(--s4); }
+
+  /* クリップの範囲選び。開いている間は凡例の代わりに出す */
+  #cutPanel { display:none; flex-direction:column; gap:var(--s3); flex:0 0 auto; }
+  body.cutting #cutPanel { display:flex; }
+  body.cutting #help { display:none; }
+  #tlCut { position:absolute; top:calc(var(--band-top) - var(--px) * 3); height:calc(var(--band-h) + var(--px) * 6); min-width:calc(var(--px) * 3); box-shadow:inset 0 0 0 calc(var(--px) * 2) var(--hi); pointer-events:none; z-index:2; }
+  #cutStrip { position:relative; height:var(--bh-hero); margin:0 calc(var(--px) * 6); cursor:pointer; user-select:none; background:var(--prep); box-shadow:0 0 0 var(--px) var(--ink), 0 0 0 calc(var(--px) * 2) var(--line); }
+  #cutBand { position:absolute; inset:0; overflow:hidden; }
+  #cutRange { position:absolute; top:0; bottom:0; pointer-events:none; box-shadow:inset 0 calc(var(--px) * 2) 0 var(--hi), inset 0 calc(var(--px) * -2) 0 var(--hi); background:rgb(255 249 236 / .14); }
+  .cuth { position:absolute; top:calc(var(--px) * -2); bottom:calc(var(--px) * -2); width:calc(var(--px) * 10); background:var(--hi); box-shadow:0 0 0 var(--px) var(--ink); cursor:ew-resize; touch-action:none; z-index:2; }
+  .cuth::before { content:""; position:absolute; left:calc(var(--px) * 4); top:30%; bottom:30%; width:calc(var(--px) * 2); background:var(--mute-d); }
+  #cutA { transform:translateX(-100%); }
+  #cutHead { position:absolute; top:0; bottom:0; width:calc(var(--px) * 2); margin-left:calc(var(--px) * -1); background:var(--ok); pointer-events:none; z-index:1; }
+  .cutrow { display:flex; align-items:center; flex-wrap:wrap; gap:var(--s2) var(--s4); min-height:var(--bh); }
+  .cutrow .grp { display:flex; align-items:center; gap:var(--s2); }
+  .cutrow .name { color:var(--sub); }
+  .cutrow .end { margin-left:auto; }
+  .cuttime { width:calc(var(--d1) * 5.5); height:var(--bh-sm); padding:0; text-align:center; border:0; color:var(--text); background:var(--bg); box-shadow:inset 0 0 0 var(--px) var(--mute-d); }
+  .cuttime.bad { box-shadow:inset 0 0 0 calc(var(--px) * 2) var(--def); }
+  #cutMsg.good { color:var(--ok); } #cutMsg.bad, #cutLong { color:var(--def); }
+  #cutGauge { width:calc(var(--bh) * 4); margin:0; }
+  #cutDone { display:flex; gap:var(--s2); } #cutDone:empty { display:none; }
+  body.full #watch { grid-template-columns:minmax(0,1fr) 0; } body.full #side, body.full #watch .top, body.full #help { display:none; }
+
+  /* 設定。高さを画面に合わせ、中身だけを巻き上げる。保存の帯はいつも下に見える */
+  #settings { display:flex; flex-direction:column; height:100vh; }
+  #settings > header { flex:0 0 auto; display:flex; align-items:center; gap:var(--s3); padding:var(--s3) var(--s5); background:var(--surface); border-bottom:var(--px) solid var(--line); box-shadow:0 calc(var(--px) * 2) 0 var(--shadow); position:relative; z-index:1; }
+  #settings h1 { margin:0 auto 0 0; font-weight:400; }
+  #setBody { flex:1 1 auto; min-height:0; overflow:auto; padding:var(--s5); }
+  #setCols { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--s5); max-width:var(--set-w); margin:0 auto; align-items:start; }
+  .setcol { display:flex; flex-direction:column; gap:var(--s5); min-width:0; }
+  .group { padding:var(--s4); }
+  .group h2 { margin:0 0 var(--s2); padding-bottom:var(--s2); border-bottom:var(--px) solid var(--line); display:flex; align-items:center; gap:var(--s2); font-weight:400; }
+  .set { display:flex; align-items:center; gap:var(--s2) var(--s4); padding:var(--s2) 0; min-height:calc(var(--bh) + var(--s4)); }
+  .set.wrap { flex-wrap:wrap; }
+  .set .what { flex:1 1 0; min-width:0; display:block; }
+  .set.wrap .what { flex-basis:100%; }
+  .set .what small { display:block; color:var(--sub); font-size:var(--fs-s); line-height:var(--lh-s); }
+  .set.off { opacity:.45; }
+  .set .ctl { display:flex; align-items:center; gap:var(--s2); flex:0 0 auto; min-width:0; max-width:100%; }
+  .set .path { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .group .warnline { margin:var(--s2) 0 0; color:var(--aug); }
+  /* 入り切りのスイッチ。つまみは四角いドット */
+  input[type=checkbox].sw { width:calc(var(--bh-sm) * 2); height:var(--bh-sm); background:var(--bg); box-shadow:inset 0 0 0 var(--px) var(--mute-d); position:relative; }
+  input[type=checkbox].sw::before { content:""; position:absolute; top:calc(var(--px) * 4); bottom:calc(var(--px) * 4); left:calc(var(--px) * 4); width:calc(var(--bh-sm) - var(--px) * 8); background:var(--mute); transition:transform var(--dur) steps(3,end); }
+  input[type=checkbox].sw:checked { background:var(--ok-d); box-shadow:inset 0 0 0 var(--px) var(--ok); }
+  input[type=checkbox].sw:checked::before { transform:translateX(var(--bh-sm)); background:var(--ok-l); }
+  /* いくつかから 1 つを選ぶ */
+  .seg-ctl { display:flex; flex-wrap:wrap; gap:var(--s1); }
+  .seg-ctl .btn { padding:0 var(--s3); }
+  .seg-ctl .btn[aria-checked=true] { --fill:var(--ok-d); --edge:var(--ok); }
+  .num { width:calc(var(--bh) * 2); height:var(--bh); padding:0; text-align:center; border:0; color:var(--text); background:var(--bg); box-shadow:inset 0 0 0 var(--px) var(--mute-d); appearance:textfield; }
+  .num::-webkit-inner-spin-button { appearance:none; }
+  .num:invalid { box-shadow:inset 0 0 0 calc(var(--px) * 2) var(--def); }
+  .unit { color:var(--sub); white-space:nowrap; min-width:calc(var(--fs) * 2.5); }
+  select { height:var(--bh); max-width:100%; min-width:0; font:inherit; color:var(--text); background:var(--surface2); border:var(--px) solid var(--line); border-radius:0; padding:0 var(--s2); cursor:pointer; }
+  button:disabled, input:disabled, select:disabled { cursor:default; }
+  #setBar { flex:0 0 auto; display:flex; align-items:center; gap:var(--s3); min-height:calc(var(--bh) + var(--s3) * 2); padding:var(--s3) var(--s5); background:var(--surface); border-top:var(--px) solid var(--line); }
+  #setMsg { margin-right:auto; min-width:0; }
+  #resident .item.good { color:var(--ok); } #resident .item.bad { color:var(--def); }
+  #setMsg.bad { color:var(--def); }
+  #setMsg.good { color:var(--ok); }
+  @media (max-width:1100px) { #setCols { grid-template-columns:minmax(0,1fr); max-width:720px; } }
+  @media (prefers-reduced-motion: reduce) { * { transition:none !important; animation:none !important; } }
+</style>
+</head>
+<body>
+<section id="list">
+  <header>
+    <h1><svg class="word" role="img" aria-label="TFT 録画" viewBox="0 0 52 12" shape-rendering="crispEdges"><path fill="currentColor" d="M0 0h8v1h-8zM9 0h8v1h-8zM18 0h8v1h-8zM31 0h1v1h-1zM34 0h5v1h-5zM41 0h11v1h-11zM0 1h8v1h-8zM9 1h8v1h-8zM18 1h8v1h-8zM30 1h1v1h-1zM32 1h1v1h-1zM38 1h1v1h-1zM46 1h1v1h-1zM3 2h2v1h-2zM9 2h2v1h-2zM21 2h2v1h-2zM29 2h1v1h-1zM34 2h5v1h-5zM41 2h1v1h-1zM43 2h7v1h-7zM51 2h1v1h-1zM3 3h2v1h-2zM9 3h2v1h-2zM21 3h2v1h-2zM30 3h3v1h-3zM38 3h1v1h-1zM41 3h1v1h-1zM43 3h1v1h-1zM46 3h1v1h-1zM49 3h1v1h-1zM51 3h1v1h-1zM3 4h2v1h-2zM9 4h6v1h-6zM21 4h2v1h-2zM31 4h1v1h-1zM33 4h7v1h-7zM41 4h1v1h-1zM43 4h1v1h-1zM46 4h1v1h-1zM49 4h1v1h-1zM51 4h1v1h-1zM3 5h2v1h-2zM9 5h6v1h-6zM21 5h2v1h-2zM29 5h4v1h-4zM36 5h1v1h-1zM41 5h1v1h-1zM43 5h7v1h-7zM51 5h1v1h-1zM3 6h2v1h-2zM9 6h2v1h-2zM21 6h2v1h-2zM31 6h1v1h-1zM33 6h1v1h-1zM36 6h1v1h-1zM39 6h1v1h-1zM41 6h1v1h-1zM43 6h1v1h-1zM46 6h1v1h-1zM49 6h1v1h-1zM51 6h1v1h-1zM3 7h2v1h-2zM9 7h2v1h-2zM21 7h2v1h-2zM29 7h1v1h-1zM31 7h2v1h-2zM34 7h1v1h-1zM36 7h1v1h-1zM38 7h1v1h-1zM41 7h1v1h-1zM43 7h1v1h-1zM46 7h1v1h-1zM49 7h1v1h-1zM51 7h1v1h-1zM3 8h2v1h-2zM9 8h2v1h-2zM21 8h2v1h-2zM30 8h2v1h-2zM35 8h3v1h-3zM41 8h1v1h-1zM43 8h7v1h-7zM51 8h1v1h-1zM3 9h2v1h-2zM9 9h2v1h-2zM21 9h2v1h-2zM31 9h2v1h-2zM34 9h1v1h-1zM36 9h1v1h-1zM38 9h1v1h-1zM41 9h1v1h-1zM51 9h1v1h-1zM3 10h2v1h-2zM9 10h2v1h-2zM21 10h2v1h-2zM29 10h2v1h-2zM33 10h1v1h-1zM35 10h2v1h-2zM39 10h1v1h-1zM41 10h11v1h-11z"/></svg></h1>
+    <div id="tabs" role="group" aria-label="一覧の切り替え">
+      <button class="btn frame flat" type="button" data-tab="recordings" aria-pressed="true">録画</button>
+      <button class="btn frame flat" type="button" data-tab="clips" aria-pressed="false">クリップ</button>
+    </div>
+    <span id="folderInfo" class="muted aux"></span>
+    <button class="btn frame" id="analyzeAll"><i data-icon="analyze"></i>未解析をまとめて解析</button>
+    <button class="btn frame" id="openFolder"><i data-icon="folder"></i>フォルダーで表示</button>
+    <button class="btn frame" id="openSettings"><i data-icon="gear"></i>設定</button>
+  </header>
+  <div id="pickBar" class="hidden" role="group" aria-label="選んだものの操作">
+    <span id="pickText" role="status"></span>
+    <button class="btn frame" type="button" id="pickAll">すべて選ぶ</button>
+    <button class="btn frame" type="button" id="pickNone">選択を解除</button>
+    <button class="btn frame danger" type="button" id="pickDelete"><i data-icon="trash"></i>削除</button>
+  </div>
+  <div id="grid"></div>
+  <div id="empty" class="hidden"><i data-icon="cart" data-mode="deco"></i><div class="lead">録画がまだありません</div><div>TFT の試合が終わると、ここに並びます。</div></div>
+  <div id="noClips" class="hidden"><i data-icon="clip" data-mode="op"></i><div class="lead">クリップがまだありません</div><div>録画を開いて「クリップ」を押すと、好きな場面だけを切り出せます。</div></div>
+</section>
+
+<section id="settings" class="hidden" aria-label="設定">
+  <header>
+    <button class="btn frame" id="setBack"><i data-icon="back"></i>一覧へ</button>
+    <h1 class="dot t2">設定</h1>
+  </header>
+  <div id="setBody"><div id="setCols"></div>
+    <div id="about">
+      <p>これは非公式のファン製アプリです。ライセンスは、配布元の LICENSE と THIRD-PARTY-LICENSES.txt を見てください。</p>
+      <p lang="en">This app isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.</p>
+    </div>
+  </div>
+  <div id="setBar">
+    <span id="setMsg" role="status"></span>
+    <button class="btn frame" id="setDefault">初期値に戻す</button>
+    <button class="btn frame" id="setUndo">変更を取り消す</button>
+    <button class="btn frame primary" id="setSave">保存</button>
+  </div>
+</section>
+
+<section id="watch" class="hidden">
+  <div class="top">
+    <button class="btn frame" id="back"><i data-icon="back"></i>一覧へ</button>
+    <span class="dot t2" id="watchTitle"></span>
+    <span class="muted" id="watchMeta"></span>
+    <button class="btn frame" id="reveal"><i data-icon="folder"></i>フォルダーで表示</button>
+  </div>
+  <div id="stage">
+    <div id="videoWrap"><video id="v" preload="metadata"></video></div>
+    <div id="controls">
+      <div class="grp">
+        <button class="btn frame icon" id="bPrev" aria-label="1コマ戻す" title="1コマ戻す（,）"><i data-icon="stepb"></i></button>
+        <button class="btn frame icon hero primary" id="bPlay" aria-label="再生・停止"></button>
+        <button class="btn frame icon" id="bNext" aria-label="1コマ進める" title="1コマ進める（.）"><i data-icon="stepf"></i></button>
+      </div>
+      <span id="timeText" class="dot t2">0:00 <span class="total">/ 0:00</span></span>
+      <span class="spacer"></span>
+      <div class="grp">
+        <button class="btn frame icon" id="bSlower" aria-label="遅くする" title="遅くする（-）"><i data-icon="minus"></i></button>
+        <button class="btn frame" id="speedLabel" aria-label="速度（押すと等倍）" title="押すと等倍"><span class="dot">x1</span></button>
+        <button class="btn frame icon" id="bFaster" aria-label="速くする" title="速くする（+）"><i data-icon="plus"></i></button>
+      </div>
+      <div class="grp">
+        <button class="btn frame icon" id="bMute" aria-label="ミュート" title="ミュート"></button>
+        <input type="range" id="vol" min="0" max="1" step="0.05" value="1" aria-label="音量">
+        <button class="btn frame icon" id="bFull" aria-label="全画面" title="全画面（F）"><i data-icon="full"></i></button>
+      </div>
+      <button class="btn frame" id="bCut" aria-controls="cutPanel" aria-expanded="false" title="好きな場面を切り出す（C）"><i data-icon="clip"></i>クリップ</button>
+      <button class="btn frame icon" id="bHelp" aria-label="凡例とキー操作" aria-controls="help" aria-expanded="true" title="凡例とキー操作"><i data-icon="help"></i></button>
+    </div>
+    <div id="timeline" class="frame flat"><div id="tlIcons"></div><div id="tlBand"></div><div id="tlTrack"></div><div id="tlProg"></div><div id="tlCut" class="hidden"></div><div id="tlLabels"></div><div id="head"></div></div>
+    <div id="cutPanel" role="group" aria-label="クリップの範囲">
+      <div id="cutStrip"><div id="cutBand"></div><div id="cutRange"></div><div id="cutHead"></div>
+        <div id="cutA" class="cuth" role="slider" tabindex="0" aria-label="クリップの開始"></div><div id="cutB" class="cuth" role="slider" tabindex="0" aria-label="クリップの終わり"></div></div>
+      <div class="cutrow">
+        <div class="grp"><span class="name">開始</span><button class="btn frame sm icon" type="button" data-cut-step="start" data-dir="-1" aria-label="開始を 0.1 秒前へ" title="0.1 秒前へ"><i data-icon="minus"></i></button><input id="cutStart" class="cuttime dot" type="text" autocomplete="off" spellcheck="false" aria-label="開始の時刻" title="例: 5:54.0（Enter で決定、↑↓ で 0.1 秒ずつ）"><button class="btn frame sm icon" type="button" data-cut-step="start" data-dir="1" aria-label="開始を 0.1 秒後ろへ" title="0.1 秒後ろへ"><i data-icon="plus"></i></button><button class="btn frame sm" type="button" id="cutStartHere" title="今の位置を開始にする（I）">今の位置</button></div>
+        <div class="grp"><span class="name">終わり</span><button class="btn frame sm icon" type="button" data-cut-step="end" data-dir="-1" aria-label="終わりを 0.1 秒前へ" title="0.1 秒前へ"><i data-icon="minus"></i></button><input id="cutEnd" class="cuttime dot" type="text" autocomplete="off" spellcheck="false" aria-label="終わりの時刻" title="例: 5:54.0（Enter で決定、↑↓ で 0.1 秒ずつ）"><button class="btn frame sm icon" type="button" data-cut-step="end" data-dir="1" aria-label="終わりを 0.1 秒後ろへ" title="0.1 秒後ろへ"><i data-icon="plus"></i></button><button class="btn frame sm" type="button" id="cutEndHere" title="今の位置を終わりにする（O）">今の位置</button></div>
+        <div class="grp"><span class="name">長さ</span><span id="cutLength" class="dot"></span></div>
+        <div class="grp end"><button class="btn frame sm" type="button" id="cutRound">この戦闘を選ぶ</button><button class="btn frame sm" type="button" id="cutPlay"><i data-icon="play"></i>範囲を再生</button></div>
+      </div>
+      <div class="cutrow">
+        <div class="seg-ctl" id="cutQuality" role="radiogroup" aria-label="画質"><button class="btn frame flat" type="button" role="radio" data-value="high">きれい</button><button class="btn frame flat" type="button" role="radio" data-value="small" title="720p。チャットなどに送りやすい大きさ">10 MB 以内</button></div>
+        <span id="cutLong" class="hidden">10 MB 以内にできるのは 1:40 までです</span>
+        <div id="cutGauge" class="gauge hidden"><div id="cutFill"></div></div>
+        <span id="cutMsg" role="status"></span><div id="cutDone"></div>
+        <div class="grp end"><button class="btn frame" type="button" id="cutClose">閉じる</button><button class="btn frame primary" type="button" id="cutMake">クリップを作る</button></div>
+      </div>
+    </div>
+    <div id="help">
+      <div id="legend">
+        <span><i data-icon="aug"></i>オーグメント選択</span>
+        <span><i data-icon="def"></i>敗北</span>
+        <span><i data-icon="unk"></i>判定できない戦闘</span>
+        <span><i class="bandkey" style="background:var(--prep)"></i>準備</span>
+        <span><i class="bandkey" style="background:var(--combat)"></i>戦闘</span>
+        <span><i class="bandkey" style="background:var(--aug-d);box-shadow:inset 0 2px 0 var(--aug),0 0 0 1px var(--ink)"></i>選択の時間</span>
+        <span><i class="bandkey" style="background:var(--def-d);box-shadow:inset 0 2px 0 var(--def),0 0 0 1px var(--ink)"></i>敗北の戦闘</span>
+        <span>下の数字はステージ</span>
+      </div>
+      <div id="keys">
+        <span class="kk"><span class="key">Space</span> 再生/停止</span> <span class="kk"><span class="key">←</span><span class="key">→</span> <span id="seekText"></span>秒戻る/進む</span> <span class="kk"><span class="key">C</span> クリップ</span> <span class="kk"><span class="key">I</span><span class="key">O</span> クリップの開始/終わり</span> <span class="kk"><span class="key">[</span><span class="key">]</span> 前/次の敗北</span> <span class="kk"><span class="key">Shift</span>+<span class="key">←</span><span class="key">→</span> 前/次のラウンド</span> <span class="kk"><span class="key">-</span><span class="key">+</span> 速度</span> <span class="kk"><span class="key">,</span><span class="key">.</span> コマ送り/戻し</span> <span class="kk"><span class="key">F</span> 全画面</span> <span class="kk"><span class="key">Esc</span> 全画面解除/一覧へ</span>
+      </div>
+    </div>
+  </div>
+  <aside id="side"></aside>
+</section>
+<dialog id="ask" aria-labelledby="askTitle">
+  <div id="askTitle"></div><ul id="askList"></ul><p id="askNote"></p>
+  <div class="foot"><button class="btn frame" type="button" id="askNo">やめる</button><button class="btn frame danger" type="button" id="askYes">ごみ箱に移す</button></div>
+</dialog>
+<div id="toast" class="frame flat"></div>
+<div id="tip" class="frame hidden"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const send = (o) => window.ipc.postMessage(JSON.stringify(o));
+const enc = encodeURIComponent;
+const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+const HELP_KEY = "tft-player.help";
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const fmt = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0"); };
+const gb = (b) => b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : (b / 1e6).toFixed(0) + " MB";
+let toastTimer = 0;
+function toast(text) { const t = $("toast"); t.textContent = text; t.classList.add("on"); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("on"), 1200); }
+
+/* ---------- アイコンの格子（tools/gen_icons.py が ICONS-BEGIN から ICONS-END の間を書き換える。直接は編集しない）---------- */
+/* ICONS-BEGIN */
+const ICONS = {
+  aug: { tone: "aug", g16: [
+    "................",
+    "....oooooooo....",
+    "...ollllmmddo...",
+    "..olhlllmmmddo..",
+    ".ollllllmmmmddo.",
+    "olllllllmmmmmddo",
+    "oddddddddddddddo",
+    ".ollllmmmmmmddo.",
+    "..olllmmmmmddo..",
+    "...ollmmmmddo...",
+    "....olmmmddo....",
+    ".....ommddo.....",
+    "......omdo......",
+    ".......oo.......",
+    "................",
+    "................",
+  ], g12: [
+    "...ooooooo..",
+    "..ollllmmdo.",
+    ".olhlllmmmdo",
+    "olllllmmmmdo",
+    "oddddddddddo",
+    ".olllmmmmddo",
+    "..ollmmmddo.",
+    "...olmmddo..",
+    "....omdoo...",
+    ".....oo.....",
+    "............",
+    "............",
+  ] },
+  def: { tone: "def", g16: [
+    "................",
+    "..ooooooooooo...",
+    ".olllllodddddo..",
+    "olllllloddddddo.",
+    "ollllloodddddddo",
+    "ollllloddddddddo",
+    "ollllloodddddddo",
+    "ollllllodddddddo",
+    ".ollllloodddddo.",
+    ".ollllllodddddo.",
+    "..ollllmmddddo..",
+    "...olllmmdddo...",
+    "....ollmmddo....",
+    ".....olmmdo.....",
+    "......oooo......",
+    "................",
+  ], g12: [
+    "..oooooooo..",
+    ".ollloddddo.",
+    "ollllodddddo",
+    "ollllooddddo",
+    "ollllodddddo",
+    "ollllooddddo",
+    ".ollllodddo.",
+    "..ollmmddo..",
+    "...olmddo...",
+    "....omdo....",
+    ".....oo.....",
+    "............",
+  ] },
+  unk: { tone: "mute", g16: [
+    "................",
+    "...oooooooooo...",
+    "..ollllllllllo..",
+    "..olmmmmmmmmdo..",
+    "..olmmooommmdo..",
+    "..olmommmommdo..",
+    "..olmmmmmommdo..",
+    "..olmmmmommmdo..",
+    "..olmmmommmmdo..",
+    "..olmmmmmmmmdo..",
+    "..olmmmommmmdo..",
+    "..olmmmmmmmmdo..",
+    "..oddddddddddo..",
+    "...oooooooooo...",
+    "................",
+    "................",
+  ], g12: [
+    "............",
+    "..oooooooo..",
+    ".ollllllllo.",
+    ".olmmmmmmdo.",
+    ".olmooommdo.",
+    ".olmmmmomdo.",
+    ".olmmmommdo.",
+    ".olmmmommdo.",
+    ".olmmmmmmdo.",
+    ".olmmmommdo.",
+    ".oddddddddo.",
+    "..oooooooo..",
+  ] },
+  warn: { tone: "mute", g16: [
+    "................",
+    "...oooooooooo...",
+    "..ollllllllllo..",
+    "..olmmmmmmmmdo..",
+    "..olmmmommmmdo..",
+    "..olmmmommmmdo..",
+    "..olmmmommmmdo..",
+    "..olmmmommmmdo..",
+    "..olmmmommmmdo..",
+    "..olmmmmmmmmdo..",
+    "..olmmmommmmdo..",
+    "..olmmmmmmmmdo..",
+    "..oddddddddddo..",
+    "...oooooooooo...",
+    "................",
+    "................",
+  ], g12: [
+    "............",
+    "..oooooooo..",
+    ".ollllllllo.",
+    ".olmmmmmmdo.",
+    ".olmmmommdo.",
+    ".olmmmommdo.",
+    ".olmmmommdo.",
+    ".olmmmommdo.",
+    ".olmmmmmmdo.",
+    ".olmmmommdo.",
+    ".oddddddddo.",
+    "..oooooooo..",
+  ] },
+  crown: { tone: "aug", g16: [
+    "................",
+    "................",
+    "................",
+    "..oo...oo...oo..",
+    ".ollo.ollo.ollo.",
+    ".oldo.oldo.oldo.",
+    "olmmlolmmlolmmlo",
+    "olmmmlmmmmlmmmdo",
+    "olmmmmmmmmmmmmdo",
+    "olmmhmmmhmmmhmdo",
+    "olmmmmmmmmmmmmdo",
+    "oddddddddddddddo",
+    ".oooooooooooooo.",
+    "................",
+    "................",
+    "................",
+  ] },
+  cart: { tone: "mute", g16: [
+    "................",
+    "..oooooooooooo..",
+    ".ollllllllllllo.",
+    ".olmmmmmmmmmmdo.",
+    ".olmmmmmmmmmmdo.",
+    ".olmhhhhhhhhmdo.",
+    ".olmhoooooohmdo.",
+    ".olmhhhhhhhhmdo.",
+    ".olmhooooohhmdo.",
+    ".olmhhhhhhhhmdo.",
+    ".olmmmmmmmmmmdo.",
+    ".olmmmmmmmmmmdo.",
+    ".oddddddddddddo.",
+    "..odddoooodddo..",
+    "...ooo....ooo...",
+    "................",
+  ] },
+  play: { tone: "flat", g16: [
+    "................",
+    "....mm..........",
+    "....mmm.........",
+    "....mmmm........",
+    "....mmmmm.......",
+    "....mmmmmm......",
+    "....mmmmmmm.....",
+    "....mmmmmmmm....",
+    "....mmmmmmmm....",
+    "....mmmmmmm.....",
+    "....mmmmmm......",
+    "....mmmmm.......",
+    "....mmmm........",
+    "....mmm.........",
+    "....mm..........",
+    "................",
+  ], g12: [
+    "............",
+    ".mm.........",
+    ".mmmm.......",
+    ".mmmmmm.....",
+    ".mmmmmmmm...",
+    ".mmmmmmmmmm.",
+    ".mmmmmmmmmm.",
+    ".mmmmmmmm...",
+    ".mmmmmm.....",
+    ".mmmm.......",
+    ".mm.........",
+    "............",
+  ] },
+  pause: { tone: "flat", g16: [
+    "................",
+    "...mmmm..mmmm...",
+    "...mmmm..mmmm...",
+    "...mmmm..mmmm...",
+    "...mmmm..mmmm...",
+    "...mmmm..mmmm...",
+    "...mmmm..mmmm...",
+    "...mmmm..mmmm...",
+    "...mmmm..mmmm...",
+    "...mmmm..mmmm...",
+    "...mmmm..mmmm...",
+    "...mmmm..mmmm...",
+    "...mmmm..mmmm...",
+    "...mmmm..mmmm...",
+    "...mmmm..mmmm...",
+    "................",
+  ], g12: [
+    "............",
+    "..mmm..mmm..",
+    "..mmm..mmm..",
+    "..mmm..mmm..",
+    "..mmm..mmm..",
+    "..mmm..mmm..",
+    "..mmm..mmm..",
+    "..mmm..mmm..",
+    "..mmm..mmm..",
+    "..mmm..mmm..",
+    "..mmm..mmm..",
+    "............",
+  ] },
+  stepf: { tone: "flat", g16: [
+    "................",
+    "................",
+    ".mm........mmm..",
+    ".mmm.......mmm..",
+    ".mmmm......mmm..",
+    ".mmmmm.....mmm..",
+    ".mmmmmm....mmm..",
+    ".mmmmmmm...mmm..",
+    ".mmmmmmm...mmm..",
+    ".mmmmmm....mmm..",
+    ".mmmmm.....mmm..",
+    ".mmmm......mmm..",
+    ".mmm.......mmm..",
+    ".mm........mmm..",
+    "................",
+    "................",
+  ], g12: [
+    "............",
+    "............",
+    ".mm......mm.",
+    ".mmmm....mm.",
+    ".mmmmmm..mm.",
+    ".mmmmmm..mm.",
+    ".mmmmmm..mm.",
+    ".mmmmmm..mm.",
+    ".mmmm....mm.",
+    ".mm......mm.",
+    "............",
+    "............",
+  ] },
+  stepb: { tone: "flat", g16: [
+    "................",
+    "................",
+    "..mmm........mm.",
+    "..mmm.......mmm.",
+    "..mmm......mmmm.",
+    "..mmm.....mmmmm.",
+    "..mmm....mmmmmm.",
+    "..mmm...mmmmmmm.",
+    "..mmm...mmmmmmm.",
+    "..mmm....mmmmmm.",
+    "..mmm.....mmmmm.",
+    "..mmm......mmmm.",
+    "..mmm.......mmm.",
+    "..mmm........mm.",
+    "................",
+    "................",
+  ], g12: [
+    "............",
+    "............",
+    ".mm......mm.",
+    ".mm....mmmm.",
+    ".mm..mmmmmm.",
+    ".mm..mmmmmm.",
+    ".mm..mmmmmm.",
+    ".mm..mmmmmm.",
+    ".mm....mmmm.",
+    ".mm......mm.",
+    "............",
+    "............",
+  ] },
+  back: { tone: "flat", g16: [
+    "................",
+    "................",
+    "................",
+    "......m.........",
+    ".....mm.........",
+    "....mmm.........",
+    "...mmm..........",
+    "..mmmmmmmmmmmmmm",
+    "..mmmmmmmmmmmmmm",
+    "...mmm..........",
+    "....mmm.........",
+    ".....mm.........",
+    "......m.........",
+    "................",
+    "................",
+    "................",
+  ], g12: [
+    "............",
+    "............",
+    "...m........",
+    "..mm........",
+    ".mmm........",
+    "mmmmmmmmmmm.",
+    "mmmmmmmmmmm.",
+    ".mmm........",
+    "..mm........",
+    "...m........",
+    "............",
+    "............",
+  ] },
+  folder: { tone: "flat", g16: [
+    "................",
+    "................",
+    ".mmmmm..........",
+    ".mmmmmm.........",
+    ".mmmmmmmmmmmmmmm",
+    ".mmmmmmmmmmmmmmm",
+    ".mmmmmmmmmmmmmmm",
+    ".mmmmmmmmmmmmmmm",
+    ".mmmmmmmmmmmmmmm",
+    ".mmmmmmmmmmmmmmm",
+    ".mmmmmmmmmmmmmmm",
+    ".mmmmmmmmmmmmmmm",
+    ".mmmmmmmmmmmmmmm",
+    "................",
+    "................",
+    "................",
+  ], g12: [
+    "............",
+    "............",
+    ".mmmm.......",
+    ".mmmmmmmmmm.",
+    ".mmmmmmmmmm.",
+    ".mmmmmmmmmm.",
+    ".mmmmmmmmmm.",
+    ".mmmmmmmmmm.",
+    ".mmmmmmmmmm.",
+    ".mmmmmmmmmm.",
+    "............",
+    "............",
+  ] },
+  analyze: { tone: "flat", g16: [
+    "................",
+    "...mmmmmm.......",
+    "..mmmmmmmm......",
+    ".mmm....mmm.....",
+    ".mm......mm.....",
+    ".mm......mm.....",
+    ".mm......mm.....",
+    ".mm......mm.....",
+    ".mmm....mmm.....",
+    "..mmmmmmmm......",
+    "...mmmmmmm......",
+    ".......mmmm.....",
+    "........mmmm....",
+    ".........mmmm...",
+    "..........mmm...",
+    "................",
+  ], g12: [
+    "............",
+    "..mmmm......",
+    ".m....m.....",
+    "m......m....",
+    "m......m....",
+    "m......m....",
+    "m......m....",
+    ".m....m.....",
+    "..mmmmm.mm..",
+    ".......mmmm.",
+    "........mmm.",
+    "............",
+  ] },
+  vol: { tone: "flat", g16: [
+    "................",
+    "................",
+    "................",
+    "......m.........",
+    ".....mm....m....",
+    "....mmm.....m...",
+    ".mmmmmm..m...m..",
+    ".mmmmmm...m..m..",
+    ".mmmmmm...m..m..",
+    ".mmmmmm..m...m..",
+    "....mmm.....m...",
+    ".....mm....m....",
+    "......m.........",
+    "................",
+    "................",
+    "................",
+  ], g12: [
+    "............",
+    "............",
+    "....m....m..",
+    "...mm.....m.",
+    ".mmmmm.m..m.",
+    ".mmmmm..m.m.",
+    ".mmmmm..m.m.",
+    ".mmmmm.m..m.",
+    "...mm....m..",
+    "....m.......",
+    "............",
+    "............",
+  ] },
+  mute: { tone: "flat", g16: [
+    "................",
+    "................",
+    "................",
+    "......m.........",
+    ".....mm.........",
+    "....mmm..mm..mm.",
+    ".mmmmmm...mmmm..",
+    ".mmmmmm...mmm...",
+    ".mmmmmm...mmmm..",
+    ".mmmmmm..mm..mm.",
+    "....mmm.........",
+    ".....mm.........",
+    "......m.........",
+    "................",
+    "................",
+    "................",
+  ], g12: [
+    "............",
+    "............",
+    "....m.......",
+    "...mm.......",
+    ".mmmmm.m..m.",
+    ".mmmmm..mm..",
+    ".mmmmm..mm..",
+    ".mmmmm.m..m.",
+    "...mm.......",
+    "....m.......",
+    "............",
+    "............",
+  ] },
+  full: { tone: "flat", g16: [
+    "................",
+    "................",
+    "..mmmmm..mmmmm..",
+    "..mmmmm..mmmmm..",
+    "..mm........mm..",
+    "..mm........mm..",
+    "..mm........mm..",
+    "................",
+    "................",
+    "..mm........mm..",
+    "..mm........mm..",
+    "..mm........mm..",
+    "..mmmmm..mmmmm..",
+    "..mmmmm..mmmmm..",
+    "................",
+    "................",
+  ], g12: [
+    "............",
+    "............",
+    ".mmmm..mmmm.",
+    ".m........m.",
+    ".m........m.",
+    ".m........m.",
+    ".m........m.",
+    ".m........m.",
+    ".m........m.",
+    ".mmmm..mmmm.",
+    "............",
+    "............",
+  ] },
+  plus: { tone: "flat", g16: [
+    "................",
+    "................",
+    "................",
+    ".......mm.......",
+    ".......mm.......",
+    ".......mm.......",
+    ".......mm.......",
+    "...mmmmmmmmmm...",
+    "...mmmmmmmmmm...",
+    ".......mm.......",
+    ".......mm.......",
+    ".......mm.......",
+    ".......mm.......",
+    "................",
+    "................",
+    "................",
+  ], g12: [
+    "............",
+    "............",
+    ".....mm.....",
+    ".....mm.....",
+    ".....mm.....",
+    "..mmmmmmmm..",
+    "..mmmmmmmm..",
+    ".....mm.....",
+    ".....mm.....",
+    ".....mm.....",
+    "............",
+    "............",
+  ] },
+  minus: { tone: "flat", g16: [
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "...mmmmmmmmmm...",
+    "...mmmmmmmmmm...",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+  ], g12: [
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "..mmmmmmmm..",
+    "..mmmmmmmm..",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+  ] },
+  help: { tone: "flat", g16: [
+    "................",
+    "................",
+    "....mmmmmmmm....",
+    "...mmmm..mmmm...",
+    "...mmm....mmm...",
+    "..........mmm...",
+    ".........mmmm...",
+    "........mmmm....",
+    ".......mmmm.....",
+    ".......mmm......",
+    ".......mmm......",
+    "................",
+    ".......mmm......",
+    ".......mmm......",
+    "................",
+    "................",
+  ], g12: [
+    "............",
+    "...mmmmmm...",
+    "..mmm..mmm..",
+    "..mm....mm..",
+    "........mm..",
+    ".......mmm..",
+    "......mmm...",
+    "......mm....",
+    "............",
+    "......mm....",
+    "......mm....",
+    "............",
+  ] },
+  gear: { tone: "flat", g16: [
+    "................",
+    "......mmmm......",
+    "......mmmm......",
+    "..mm.mmmmmm.mm..",
+    "..mmmmmmmmmmmm..",
+    "...mmmmmmmmmm...",
+    "..mmmm....mmmm..",
+    ".mmmm......mmmm.",
+    ".mmmm......mmmm.",
+    "..mmmm....mmmm..",
+    "...mmmmmmmmmm...",
+    "..mmmmmmmmmmmm..",
+    "..mm.mmmmmm.mm..",
+    "......mmmm......",
+    "......mmmm......",
+    "................",
+  ], g12: [
+    "............",
+    ".....mm.....",
+    "..m.mmmm.m..",
+    "..mmmmmmmm..",
+    "...mm..mm...",
+    ".mmm....mmm.",
+    ".mmm....mmm.",
+    "...mm..mm...",
+    "..mmmmmmmm..",
+    "..m.mmmm.m..",
+    ".....mm.....",
+    "............",
+  ] },
+  rec: { tone: "flat", g16: [
+    "................",
+    "................",
+    ".....mmmmmm.....",
+    "...mm......mm...",
+    "...m........m...",
+    "..m...mmmm...m..",
+    "..m..mmmmmm..m..",
+    "..m..mmmmmm..m..",
+    "..m..mmmmmm..m..",
+    "..m..mmmmmm..m..",
+    "..m...mmmm...m..",
+    "...m........m...",
+    "...mm......mm...",
+    ".....mmmmmm.....",
+    "................",
+    "................",
+  ], g12: [
+    "............",
+    "...mmmmmm...",
+    "..m......m..",
+    ".m...mm...m.",
+    ".m..mmmm..m.",
+    ".m.mmmmmm.m.",
+    ".m.mmmmmm.m.",
+    ".m..mmmm..m.",
+    ".m...mm...m.",
+    "..m......m..",
+    "...mmmmmm...",
+    "............",
+  ] },
+  shrink: { tone: "flat", g16: [
+    "................",
+    ".......mm.......",
+    ".......mm.......",
+    ".......mm.......",
+    "....mmmmmmmm....",
+    ".....mmmmmm.....",
+    "......mmmm......",
+    ".......mm.......",
+    "..mmmmmmmmmmmm..",
+    "..mmmmmmmmmmmm..",
+    ".......mm.......",
+    "......mmmm......",
+    ".....mmmmmm.....",
+    "....mmmmmmmm....",
+    ".......mm.......",
+    "................",
+  ], g12: [
+    "............",
+    ".....mm.....",
+    "...mmmmmm...",
+    "....mmmm....",
+    ".....mm.....",
+    ".mmmmmmmmmm.",
+    ".mmmmmmmmmm.",
+    ".....mm.....",
+    "....mmmm....",
+    "...mmmmmm...",
+    ".....mm.....",
+    "............",
+  ] },
+  power: { tone: "flat", g16: [
+    "................",
+    ".......mm.......",
+    ".......mm.......",
+    "...mm..mm..mm...",
+    "..mmm..mm..mmm..",
+    "..mm...mm...mm..",
+    ".mm....mm....mm.",
+    ".mm....mm....mm.",
+    ".mm....mm....mm.",
+    ".mm..........mm.",
+    ".mm..........mm.",
+    "..mm........mm..",
+    "..mmmm....mmmm..",
+    "....mmmmmmmm....",
+    "......mmmm......",
+    "................",
+  ], g12: [
+    "............",
+    ".....mm.....",
+    "..m..mm..m..",
+    ".mm..mm..mm.",
+    ".m...mm...m.",
+    ".m...mm...m.",
+    ".m........m.",
+    ".m........m.",
+    ".mm......mm.",
+    "..mm....mm..",
+    "...mmmmmm...",
+    "............",
+  ] },
+  clip: { tone: "flat", g16: [
+    "................",
+    "..mm........mm..",
+    "..mm........mm..",
+    "...mm......mm...",
+    "...mm......mm...",
+    "....mm....mm....",
+    ".....mm..mm.....",
+    "......mmmm......",
+    ".......mm.......",
+    "......mmmm......",
+    "..mmmmm..mmmmm..",
+    ".mm..mm..mm..mm.",
+    ".mm..mm..mm..mm.",
+    ".mm..mm..mm..mm.",
+    "..mmmm....mmmm..",
+    "................",
+  ], g12: [
+    "............",
+    ".mm......mm.",
+    ".mm......mm.",
+    "..mm....mm..",
+    "...mm..mm...",
+    "....mmmm....",
+    ".....mm.....",
+    ".mmmm..mmmm.",
+    ".m..m..m..m.",
+    ".m..m..m..m.",
+    ".mmmm..mmmm.",
+    "............",
+  ] },
+  copy: { tone: "flat", g16: [
+    "................",
+    "..mmmmmmmmm.....",
+    "..mmmmmmmmm.....",
+    "..mm.....mm.....",
+    "..mm.....mm.....",
+    "..mm..mmmmmmmmm.",
+    "..mm..mmmmmmmmm.",
+    "..mm..mm.....mm.",
+    "..mm..mm.....mm.",
+    "..mmmmmm.....mm.",
+    "..mmmmmm.....mm.",
+    "......mm.....mm.",
+    "......mm.....mm.",
+    "......mmmmmmmmm.",
+    "......mmmmmmmmm.",
+    "................",
+  ], g12: [
+    "............",
+    ".mmmmmmm....",
+    ".m.....m....",
+    ".m.....m....",
+    ".m..mmmmmmm.",
+    ".m..m.....m.",
+    ".m..m.....m.",
+    ".mmmm.....m.",
+    "....m.....m.",
+    "....m.....m.",
+    "....mmmmmmm.",
+    "............",
+  ] },
+  trash: { tone: "flat", g16: [
+    "................",
+    "......mmmm......",
+    "......mmmm......",
+    "..mmmmmmmmmmmm..",
+    "..mmmmmmmmmmmm..",
+    "................",
+    "...mmmmmmmmmm...",
+    "...mmmmmmmmmm...",
+    "...mm.mmmm.mm...",
+    "...mm.mmmm.mm...",
+    "...mm.mmmm.mm...",
+    "...mm.mmmm.mm...",
+    "...mm.mmmm.mm...",
+    "...mmmmmmmmmm...",
+    "...mmmmmmmmmm...",
+    "................",
+  ], g12: [
+    "............",
+    "....mmmm....",
+    ".mmmmmmmmmm.",
+    "............",
+    "..mmmmmmmm..",
+    "..m.m..m.m..",
+    "..m.m..m.m..",
+    "..m.m..m.m..",
+    "..m.m..m.m..",
+    "..mmmmmmmm..",
+    "............",
+    "............",
+  ] },
+};
+/* ICONS-END */
+
+/* ---------- ドット絵のアイコン（格子 → SVG）---------- */
+const svgCache = new Map();
+// 格子の文字: . なし / o 縁取り / l 明 / m 中 / d 暗 / h ハイライト。明・中・暗は ICONS の tone の色（:root の変数）。
+// tone が flat のもの（操作用）は m だけで、文字色（currentColor）で塗る。
+// モード: op（操作用）と mark（主役のマーク）は 16px（16 格子）と 24px（12 格子の 2 倍）、tl は 16 / 32px、logo と deco は 16 格子の整数倍。
+// 大きさは CSS が決める。拡大は整数倍だけ（1.5 倍はにじむ）
+const MODES = { op: ["g16", "g12"], mark: ["g16", "g12"], tl: ["g16"], logo: ["g16"], deco: ["g16"] };
+function gridSvg(def, which) {
+  const rows = def[which];
+  if (!rows) throw new Error("格子が無いアイコンです: " + which);
+  const n = rows.length;
+  const fills = def.tone === "flat"
+    ? { m: "currentColor" }
+    : { o: "var(--ink)", h: "var(--hi)", l: "var(--" + def.tone + "-l)", m: "var(--" + def.tone + ")", d: "var(--" + def.tone + "-d)" };
+  let rects = "";
+  rows.forEach((row, y) => {
+    for (let x = 0; x < row.length;) {
+      const ch = row[x]; let run = 1;
+      while (x + run < row.length && row[x + run] === ch) run++;
+      if (ch !== ".") rects += '<rect x="' + x + '" y="' + y + '" width="' + run + '" height="1" style="fill:' + fills[ch] + '"/>';
+      x += run;
+    }
+  });
+  return '<svg class="' + which + '" viewBox="0 0 ' + n + " " + n + '" shape-rendering="crispEdges">' + rects + "</svg>";
+}
+function iconSvg(name, mode) {
+  const def = ICONS[name];
+  if (!def) throw new Error("未定義のアイコン: " + name);
+  mode = mode || (def.tone === "flat" ? "op" : "mark");
+  const grids = MODES[mode];
+  if (!grids) throw new Error("未定義のアイコンのモード: " + mode);
+  const key = name + "@" + mode;
+  const cached = svgCache.get(key);
+  if (cached) return cached;
+  const html = '<span class="ic ' + mode + '" aria-hidden="true">' + grids.map((g) => gridSvg(def, g)).join("") + "</span>";
+  svgCache.set(key, html);
+  return html;
+}
+function iconEl(name, mode) { const t = document.createElement("template"); t.innerHTML = iconSvg(name, mode); return t.content.firstChild; }
+function hydrateIcons(root) {
+  root.querySelectorAll("[data-icon]").forEach((n) => { n.outerHTML = iconSvg(n.dataset.icon, n.dataset.mode); });
+}
+
+/* ---------- 説明の吹き出し ---------- */
+function showTip(anchor, iconName, label, text) {
+  const tip = $("tip"); tip.replaceChildren();
+  tip.append(iconEl(iconName));
+  if (label) tip.append(el("span", "dot", label));
+  tip.append(el("span", "", text));
+  tip.classList.remove("hidden");
+  const a = anchor.getBoundingClientRect(), t = tip.getBoundingClientRect();
+  const x = Math.min(Math.max(8, a.left + a.width / 2 - t.width / 2), innerWidth - t.width - 8);
+  const y = a.top - t.height - 8 >= 4 ? a.top - t.height - 8 : a.bottom + 8;
+  tip.style.left = Math.round(x) + "px"; tip.style.top = Math.round(y) + "px";
+}
+function hideTip() { $("tip").classList.add("hidden"); }
+
+let jobs = { current: null, queue: [] };
+let entries = [];
+let lastJobsKey = "";
+
+/* ---------- 一覧 ---------- */
+async function loadList() {
+  const [data, found] = await Promise.all([api("/api/list"), api("/api/clips")]).catch((e) => { toast(e.message); throw e; });
+  entries = data.entries; clips = found;
+  $("folderInfo").textContent = data.folder;
+  $("folderInfo").title = data.folder;
+  renderList();
+}
+// 一覧と見出しでは「12/29 07:11」に縮める。年は今年と違うときだけ付ける（正確な日時は title に出す）
+function shortDate(started) {
+  const m = /^(\d{4})\/(\d{2}\/\d{2} \d{2}:\d{2})/.exec(started);
+  if (!m) return started;
+  return (Number(m[1]) === new Date().getFullYear() ? "" : m[1] + "/") + m[2];
+}
+function statItem(text, kind, iconName) {
+  const s = el("span", "item " + (kind || ""));
+  if (iconName) s.append(iconEl(iconName));
+  s.append(text);
+  return s;
+}
+// 正常な状態（解析済み・元の画質）は出さない
+function statusItems(e) {
+  const items = [];
+  const running = jobs.current && jobs.current.name === e.name, queued = jobs.queue.includes(e.name);
+  if (running) items.push(statItem("解析中 " + Math.round(jobs.current.progress * 100) + "%", "busy", "analyze"));
+  else if (queued) items.push(statItem("解析待ち", "busy", "analyze"));
+  else if (e.analysis === "failed" || e.analysis === "broken") items.push(statItem("解析失敗", "bad", "warn"));
+  else if (e.analysis !== "done") items.push(statItem("未解析"));
+  const c = e.conversion;
+  if (c.converting) items.push(statItem("変換中", "busy", "analyze"));
+  else if (c.quality === "converted") items.push(statItem("変換済み", "good"));
+  else if (c.quality === "failed") items.push(statItem("変換失敗", "bad", "warn"));
+  return items;
+}
+function scoreItem(iconName, n, title) {
+  const s = el("span"); s.title = title; s.append(iconEl(iconName)); s.append(el("span", "dot", String(n))); return s;
+}
+function renderList() {
+  const grid = $("grid"); grid.replaceChildren();
+  const showClips = tab === "clips";
+  $("empty").classList.toggle("hidden", showClips || entries.length > 0);
+  $("noClips").classList.toggle("hidden", !showClips || clips.length > 0);
+  $("analyzeAll").classList.toggle("hidden", showClips); $("openFolder").classList.toggle("hidden", showClips && !clips.length);
+  renderPicked();
+  if (showClips) { grid.append(...clips.map(clipCard)); return; }
+  for (const e of entries) {
+    const card = el("article", "card frame");
+    // サムネイルと日時の部分が、そのまま録画を開くボタン（Enter / Space でも開ける）
+    const open = el("button", "open"); open.type = "button";
+    open.setAttribute("aria-label", shortDate(e.started) + " の録画を開く");
+    open.onclick = () => openWatch(e.name);
+    const thumb = el("span", "thumb");
+    const noThumb = () => { thumb.append(iconEl("cart", "deco"), el("span", "", "サムネイルなし")); };
+    if (e.thumb) { const img = el("img"); img.src = "/thumb/" + enc(e.name) + "?" + e.size; img.alt = ""; img.onerror = () => { img.remove(); noThumb(); }; thumb.append(img); }
+    else noThumb();
+    if (e.rank) {
+      const plate = el("span", "plate frame" + (e.rank === 1 ? " first" : ""));
+      if (e.rank === 1) plate.append(iconEl("crown", "logo"));
+      plate.append(el("span", "dot t3", String(e.rank)), el("span", "dot unit", "位"));
+      thumb.append(plate);
+    }
+    if (e.seconds) { const chip = el("span", "chip frame"); chip.append(el("span", "dot", fmt(e.seconds))); thumb.append(chip); }
+    const date = el("span", "date"); date.title = e.started; date.append(el("span", "dot", shortDate(e.started)), el("span", "size", gb(e.size)));
+    open.append(thumb, date);
+    card.append(open);
+
+    const meta = el("div", "meta");
+    const info = el("div", "info");
+    if (e.analysis === "done" && !e.unmarked) {
+      const score = el("div", "score");
+      score.append(scoreItem("def", e.defeats, "敗北"));
+      if (e.unknown) score.append(scoreItem("unk", e.unknown, "判定できない戦闘"));
+      info.append(score);
+    }
+    info.append(...statusItems(e));
+    const act = el("div", "act");
+    if (e.analysis !== "done") { const an = el("button", "btn frame sm"); an.append(iconEl("analyze"), e.analysis === "missing" ? "解析する" : "再解析"); an.onclick = () => analyze(e.name); act.append(an); }
+    const label = el("label"); const cb = el("input"); cb.type = "checkbox"; cb.checked = e.conversion.skip; cb.disabled = e.analysis !== "done";
+    cb.title = e.analysis === "done" ? "" : "解析が済むと選べます";
+    cb.onchange = () => { send({ cmd: "skip", name: e.name, value: cb.checked }); e.conversion.skip = cb.checked; };
+    label.append(cb, "変換しない");
+    const reveal = el("button", "btn frame sm icon"); reveal.append(iconEl("folder"));
+    reveal.title = "フォルダーで表示"; reveal.setAttribute("aria-label", "フォルダーで表示"); reveal.onclick = () => send({ cmd: "reveal", name: e.name });
+    act.append(label, reveal, deleteButton(e));
+    meta.append(info, act);
+    card.append(meta, pickBox(card, e));
+    if (e.note || e.conversion.message) card.append(el("div", "note", [e.note, e.conversion.message].filter(Boolean).join(" / ")));
+    grid.append(card);
+  }
+}
+/* ---------- 選んで削除 ----------
+   ごみ箱へ移す（trash.rs）。録画なら目印とサムネイルもいっしょに移る。 */
+const picked = new Set();   // 選んだものの名前。録画とクリップを切り替えると空になる
+const shown = () => tab === "clips" ? clips : entries;
+const itemTitle = (item) => { if (tab !== "clips") return shortDate(item.started); const o = clipOrigin(item.name); return clipTitle(item.name) + (o ? "（" + fmt(o.start) + " – " + fmt(o.end) + "）" : ""); };
+function pickBox(card, item) {
+  const label = el("label", "pick"), box = el("input"); box.type = "checkbox"; box.checked = picked.has(item.name);
+  box.setAttribute("aria-label", itemTitle(item) + " を選ぶ"); label.title = "選ぶ"; label.append(box);
+  const mark = () => card.classList.toggle("picked", box.checked);
+  box.onchange = () => { if (box.checked) picked.add(item.name); else picked.delete(item.name); mark(); renderPicked(); };
+  mark();
+  return label;
+}
+function deleteButton(item) {
+  const b = el("button", "btn frame sm icon"); b.type = "button"; b.append(iconEl("trash"));
+  b.title = "削除"; b.setAttribute("aria-label", itemTitle(item) + " を削除"); b.onclick = () => askDelete([item]);
+  return b;
+}
+function renderPicked() {
+  // 一覧から無くなったものは、選択からも外す
+  const items = shown().filter((x) => picked.has(x.name));
+  picked.clear(); for (const x of items) picked.add(x.name);
+  $("pickBar").classList.toggle("hidden", !items.length);
+  $("pickText").textContent = items.length + " 本を選択中（" + gb(items.reduce((sum, x) => sum + x.size, 0)) + "）";
+  $("pickAll").disabled = items.length === shown().length;
+}
+let asked = null;   // 確認している間 { kind, items }
+function askDelete(items) {
+  asked = { kind: tab, items };
+  const what = tab === "clips" ? "クリップ" : "録画";
+  $("askTitle").textContent = "この" + what + " " + items.length + " 本（" + gb(items.reduce((sum, x) => sum + x.size, 0)) + "）をごみ箱に移しますか？";
+  $("askList").replaceChildren(...items.map((x) => el("li", "", itemTitle(x))));
+  const kept = tab === "clips" ? 0 : items.filter((x) => x.conversion.skip).length;
+  $("askNote").textContent = (kept ? "「変換しない」にした録画が " + kept + " 本あります。" : "") + "ごみ箱を空にするまでは戻せます。ディスクの空きは、ごみ箱を空にすると増えます。";
+  $("askYes").disabled = false; $("ask").showModal(); $("askNo").focus();
+}
+async function deleteAsked() {
+  const { kind, items } = asked; $("askYes").disabled = true;
+  let result;
+  try { result = await api("/api/delete", { kind, names: items.map((x) => x.name) }); }
+  catch (e) { $("ask").close(); toast(e.message); return; }
+  $("ask").close();
+  await loadList();
+  if (!result.failed.length) { toast(result.deleted.length + " 本をごみ箱に移しました"); return; }
+  // 消せなかったものは、理由を読めるように閉じるまで出しておく
+  $("askTitle").textContent = (result.deleted.length ? result.deleted.length + " 本をごみ箱に移しました。" : "") + result.failed.length + " 本は消せませんでした";
+  $("askList").replaceChildren(...result.failed.map((f) => el("li", "", itemTitle(items.find((x) => x.name === f.name)) + "：" + f.reason)));
+  $("askNote").textContent = ""; $("askYes").classList.add("hidden"); $("askNo").textContent = "閉じる"; $("ask").showModal();
+}
+$("ask").onclose = () => { $("askYes").classList.remove("hidden"); $("askNo").textContent = "やめる"; };
+$("askNo").onclick = () => $("ask").close();
+$("askYes").onclick = deleteAsked;
+$("pickAll").onclick = () => { for (const x of shown()) picked.add(x.name); renderList(); };
+$("pickNone").onclick = () => { picked.clear(); renderList(); };
+$("pickDelete").onclick = () => askDelete(shown().filter((x) => picked.has(x.name)));
+
+// 解析を頼んだあと、すぐ終わった（失敗した）場合でも一覧を読み直すための時刻
+let reloadAfter = 0;
+function expectJob() { reloadAfter = Date.now() + 1500; }
+function analyze(name) { send({ cmd: "analyze", name }); expectJob(); jobs.queue.push(name); renderList(); renderBanner(); }
+$("analyzeAll").onclick = () => { send({ cmd: "analyze_all" }); expectJob(); setTimeout(pollJobs, 300); };
+$("openFolder").onclick = () => send({ cmd: tab === "clips" ? "reveal_clip" : "reveal" });
+
+/* ---------- ジョブ ---------- */
+async function pollJobs() {
+  let next;
+  try { next = await (await fetch("/api/jobs")).json(); } catch { return; }
+  const was = jobs.current ? jobs.current.name : null;
+  const idle = !next.current && next.queue.length === 0;
+  const finished = (was && (!next.current || next.current.name !== was)) || (reloadAfter && idle && Date.now() >= reloadAfter);
+  if (finished) reloadAfter = 0;
+  const key = JSON.stringify(next);
+  const changed = key !== lastJobsKey;
+  lastJobsKey = key;
+  jobs = next;
+  if (finished) { await loadList(); if (cur) await loadMarks(); }
+  else if (changed && tab === "recordings" && !$("list").classList.contains("hidden")) renderList();
+  if (finished || changed) renderBanner();
+}
+setInterval(pollJobs, 1000);
+
+/* ---------- 再生 ---------- */
+const v = $("v");
+let cur = null;         // { name, entry, clip（クリップか） }
+let marks = null;       // 読み込んだ目印（無ければ null）
+let marksState = "missing", marksMessage = "";
+let sequence = null;    // 敗北を順に再生しているとき { list, i, until }
+let fullscreen = false;
+
+async function openWatch(name, clip = false, at = 0) {
+  if (cut) closeCut();
+  cur = { name, clip, entry: clip ? undefined : entries.find((e) => e.name === name) };
+  $("list").classList.add("hidden"); $("watch").classList.remove("hidden");
+  $("watchTitle").textContent = clip ? clipTitle(name) : cur.entry ? shortDate(cur.entry.started) : name;
+  $("bCut").classList.toggle("hidden", clip);
+  $("watchTitle").title = cur.entry ? cur.entry.started : "";
+  send(clip ? { cmd: "release" } : { cmd: "hold", name });
+  v.src = (clip ? "/clip/" : "/video/") + enc(name) + (at ? "#t=" + at : "");
+  v.playbackRate = prefs.default_speed;
+  $("seekText").textContent = prefs.seek_seconds;
+  sequence = null;
+  if (prefs.autoplay) v.play().catch(() => { /* 開いてすぐ一覧へ戻ると中断される。再生できない動画は error で知らせる */ });
+  await loadMarks();
+}
+function closeWatch() {
+  v.pause(); v.removeAttribute("src"); v.load();
+  send({ cmd: "release" });
+  hideTip();
+  if (cut) closeCut();
+  cur = null; marks = null; sequence = null;
+  $("watch").classList.add("hidden"); $("list").classList.remove("hidden");
+  loadList();
+}
+$("back").onclick = closeWatch;
+$("reveal").onclick = () => cur && send({ cmd: cur.clip ? "reveal_clip" : "reveal", name: cur.name });
+
+async function loadMarks() {
+  if (cur.clip) { marks = null; $("watchMeta").textContent = "クリップ"; renderTimeline(); renderClipSide(); return; }
+  const res = await (await fetch("/api/marks/" + enc(cur.name))).json();
+  marksState = res.state; marksMessage = res.message || ""; marks = res.state === "done" ? res.marks : null;
+  const meta = [];
+  if (marks) { meta.push("長さ " + fmt(marks.video_seconds)); if (marks.rank) meta.push("順位 " + marks.rank + "位"); }
+  $("watchMeta").textContent = meta.join(" ・ ");
+  renderTimeline(); renderSide(); renderBanner();
+}
+const defeats = () => marks ? marks.rounds.filter((r) => r.outcome === "defeat") : [];
+const defeatText = (r) => r.eliminated ? "敗北（脱落）" : "敗北";
+const defeatStart = (r) => Math.max(0, r.combat_start - prefs.defeat_preroll);
+const duration = () => (marks && marks.video_seconds) || v.duration || 1;
+const pct = (t) => (100 * t / duration()) + "%";
+
+/* ---------- タイムライン：上段にアイコン、中央に帯、下段にステージ番号 ---------- */
+function renderTimeline() {
+  const icons = $("tlIcons"), band = $("tlBand"), labels = $("tlLabels");
+  icons.replaceChildren(); band.replaceChildren(); labels.replaceChildren();
+  hideTip();
+  if (cut) renderCut();
+  const tl = $("timeline"), width = tl.clientWidth;
+  if (!marks || !width) return;
+  const d = duration();
+  const seg = (cls, from, to) => { const s = el("div", "seg " + cls); s.style.left = pct(from); s.style.width = (100 * (to - from) / d) + "%"; band.append(s); return s; };
+  for (const r of marks.rounds) {
+    const split = r.draft || r.combat_start === null ? null : r.combat_start;
+    if (split !== null) seg("combat" + (r.outcome === "defeat" ? " def" : r.outcome === "unknown" ? " unk" : ""), split, r.end);
+  }
+  for (const a of marks.augments) seg("aug", a.start, a.end);
+  for (const r of marks.rounds) {
+    const t = el("div", "rt"); t.style.left = pct(r.start); band.append(t);
+    if (r.index === 1) {
+      const line = el("div", "st"); line.style.left = pct(r.start); labels.append(line);
+      const l = el("div", "stl dot", String(r.stage)); l.style.left = pct(r.start); labels.append(l);
+    }
+  }
+  // アイコン
+  const items = [];
+  for (const a of marks.augments) items.push({ t: a.start, kind: "aug", go: a.start, label: a.round, text: "オーグメント選択 " + fmt(a.start) });
+  for (const r of marks.rounds) {
+    if (r.draft || r.combat_start === null) continue;
+    if (r.outcome === "defeat") items.push({ t: r.combat_start, kind: "def", go: defeatStart(r), label: r.label, text: defeatText(r) });
+    else if (r.outcome === "unknown") items.push({ t: r.combat_start, kind: "unk", go: r.combat_start, label: r.label, text: "判定できない戦闘" });
+  }
+  items.sort((x, y) => x.t - y.t);
+  // 重なるアイコンは 2 段に振り分ける（段の位置とアイコンの大きさは CSS の変数）
+  const css = getComputedStyle(document.documentElement);
+  const laneTop = [parseFloat(css.getPropertyValue("--lane0")), parseFloat(css.getPropertyValue("--lane1"))];
+  const half = parseFloat(css.getPropertyValue("--ic-tl")) / 2;
+  const lastRight = [-1e9, -1e9];
+  for (const it of items) {
+    const x = it.t / d * width;
+    let lane = lastRight.findIndex((right) => x - half >= right + 1);
+    if (lane < 0) lane = lastRight[0] <= lastRight[1] ? 0 : 1;
+    lastRight[lane] = x + half;
+    const b = el("button", "mk"); b.style.left = pct(it.t); b.style.top = laneTop[lane] + "px"; b.innerHTML = iconSvg(it.kind, "tl");
+    b.setAttribute("aria-label", it.label + " " + it.text);
+    b.onmouseenter = b.onfocus = () => showTip(b, it.kind, it.label, it.text);
+    b.onmouseleave = b.onblur = hideTip;
+    b.onclick = (ev) => { ev.stopPropagation(); jump(it.go); };
+    icons.append(b);
+  }
+  updatePosition();
+}
+new ResizeObserver(() => { if (cur) renderTimeline(); }).observe($("timeline"));
+$("timeline").addEventListener("click", (ev) => {
+  if (!marks && !v.duration) return;
+  const box = $("timeline").getBoundingClientRect();
+  const t = (ev.clientX - box.left) / box.width * duration();
+  // 目印の近く（6px 以内）をクリックしたら、その目印の位置へ飛ぶ
+  const hit = nearestMark(t, 6 / box.width * duration());
+  jump(hit !== null ? hit : t);
+});
+function nearestMark(t, tolerance) {
+  if (!marks) return null;
+  const targets = [];
+  for (const a of marks.augments) targets.push(a.start);
+  for (const r of defeats()) targets.push(defeatStart(r));
+  let best = null;
+  for (const x of targets) { const d = Math.abs(x - t); if (d <= tolerance && (best === null || d < Math.abs(best - t))) best = x; }
+  // 敗北の印は戦闘開始の位置にあるので、その近くなら再生開始位置へ
+  for (const r of defeats()) if (Math.abs(r.combat_start - t) <= tolerance) return defeatStart(r);
+  return best;
+}
+function jump(t) { sequence = null; cutSeek = null; if (cut) cut.playing = false; v.currentTime = Math.min(Math.max(0, t), (v.duration || duration()) - 0.05); }
+
+/* ---------- 右の一覧 ---------- */
+function sideRow(iconName, label, text, time, onclick, start, end) {
+  const row = el("div", "row");
+  const g = el("span"); if (iconName) g.append(iconEl(iconName));
+  row.append(g, el("span", "l dot", label), text, el("span", "t", time));
+  row.onclick = onclick; row.dataset.start = start; row.dataset.end = end;
+  return row;
+}
+function heading(iconName, text, count) {
+  const h = el("h2", "dot"); h.append(iconEl(iconName), text + "（" + count + "）"); return h;
+}
+function renderSide() {
+  const side = $("side"); side.replaceChildren();
+  const banner = el("div", "frame"); banner.id = "banner"; banner.classList.add("hidden"); side.append(banner);
+  if (!marks) return;
+  // 印を付けないモードの録画。「敗北はありません」などと出さず、理由だけを出す
+  if (!marks.rounds.length) { side.append(el("div", "note pad", marks.note)); return; }
+  const aug = marks.augments;
+  side.append(heading("aug", "オーグメント", aug.length));
+  for (const a of aug) {
+    side.append(sideRow("aug", a.round, el("span", "", "選択"), fmt(a.start) + " – " + fmt(a.end), () => jump(a.start), a.start, a.end));
+  }
+  if (!aug.length) side.append(el("div", "muted", "検出されませんでした"));
+  const lost = defeats();
+  const h = heading("def", "敗北", lost.length);
+  const play = el("button", "btn frame sm"); play.append(iconEl("play"), "順に再生"); play.disabled = !lost.length; play.onclick = playDefeats; h.append(play); side.append(h);
+  for (const r of lost) {
+    side.append(sideRow("def", r.label, el("span", "", defeatText(r)), fmt(r.combat_start), () => { sequence = null; jump(defeatStart(r)); v.play(); }, r.start, r.end));
+  }
+  if (!lost.length) side.append(el("div", "muted", "敗北はありません"));
+  const unknown = marks.rounds.filter((r) => r.outcome === "unknown").length;
+  if (unknown) { const u = el("div", "line"); u.append(iconEl("unk"), "判定できない戦闘が " + unknown + " あります"); side.append(u); }
+  side.append(heading("folder", "全ラウンド", marks.rounds.length));
+  for (const r of marks.rounds) {
+    const icon = r.outcome === "defeat" ? "def" : r.outcome === "unknown" ? "unk" : marks.augments.some((a) => a.round === r.label) ? "aug" : null;
+    const note = el("span", "muted", r.draft ? "ドラフトラウンド" : r.outcome === "defeat" ? defeatText(r) : r.outcome === "unknown" ? "判定できない" : "敗北なし");
+    side.append(sideRow(icon, r.label, note, fmt(r.start), () => { sequence = null; jump(r.start); }, r.start, r.end));
+  }
+  if (marks.note) side.append(el("div", "note pad", marks.note));
+}
+function renderBanner() {
+  const b = $("banner"); if (!b || !cur) return;
+  const running = jobs.current && jobs.current.name === cur.name, queued = jobs.queue.includes(cur.name);
+  if (marksState === "done" && !running && !queued) { b.classList.add("hidden"); return; }
+  b.classList.remove("hidden"); b.replaceChildren();
+  const bad = !(running || queued) && (marksState === "broken" || marksState === "failed");
+  b.classList.toggle("bad", bad);
+  const text = running || queued ? "解析しています。動画はそのまま見られます。"
+    : marksState === "missing" ? "この録画には目印がありません（未解析）。動画はそのまま再生できます。"
+    : marksState === "broken" ? "目印のファイルが壊れています: " + marksMessage
+    : "解析に失敗しました: " + marksMessage;
+  const head = el("div", "head"); head.append(iconEl(bad ? "warn" : "analyze"), el("div", "", text)); b.append(head);
+  if (running) { const bar = el("div", "gauge"); const inner = el("div"); inner.style.width = Math.round(jobs.current.progress * 100) + "%"; bar.append(inner); b.append(bar); b.append(el("div", "muted", jobs.current.message)); }
+  else if (queued) b.append(el("div", "muted", "順番待ちです"));
+  else { const btn = el("button", "btn frame primary", marksState === "missing" ? "この録画を解析する" : "再解析"); btn.onclick = () => analyze(cur.name); b.append(btn); }
+}
+
+function playDefeats() {
+  const list = defeats(); if (!list.length) return;
+  sequence = { list, i: 0 };
+  startSequenceItem();
+}
+function startSequenceItem() {
+  const r = sequence.list[sequence.i];
+  v.currentTime = defeatStart(r); sequence.until = r.end + 1; v.play();
+  toast("敗北 " + (sequence.i + 1) + "/" + sequence.list.length + "　" + r.label);
+}
+
+// 今の位置が区間に入っているか。動画の時刻は細かい桁が切り捨てられ、頭出しした位置が開始のわずかに手前になるので、余裕を持たせる
+const EDGE = 0.05;
+const isAt = (start, end) => v.currentTime + EDGE >= start && v.currentTime + EDGE < end;
+function updatePosition() {
+  const t = v.currentTime;
+  $("head").style.left = pct(t); $("tlProg").style.width = pct(t);
+  $("timeText").innerHTML = fmt(t) + ' <span class="total">/ ' + fmt(duration()) + "</span>";
+  if (sequence && t >= sequence.until) {
+    if (sequence.i + 1 < sequence.list.length) { sequence.i++; startSequenceItem(); }
+    else { v.pause(); sequence = null; toast("敗北の再生が終わりました"); }
+  }
+  if (cut) {
+    if (cut.playing && t >= cut.end) { cut.playing = false; v.pause(); }
+    moveCutHead();
+  }
+  document.querySelectorAll("#side .row").forEach((row) => {
+    const on = row.dataset.start !== undefined && isAt(+row.dataset.start, +row.dataset.end);
+    row.classList.toggle("current", on);
+  });
+}
+v.addEventListener("timeupdate", updatePosition);
+v.addEventListener("seeked", updatePosition);
+v.addEventListener("loadedmetadata", () => { if (!marks) renderTimeline(); updatePosition(); });
+v.addEventListener("error", () => {
+  const code = v.error ? v.error.code : 0;
+  toast("再生できません（コード " + code + "）。HEVC / AV1 の拡張機能が入っているか確認してください");
+});
+
+function relative(list, key, dir) {
+  const t = v.currentTime;
+  if (dir > 0) return list.find((x) => key(x) > t + 0.5);
+  return [...list].reverse().find((x) => key(x) < t - 1.5);
+}
+function stepDefeat(dir) {
+  const target = relative(defeats(), defeatStart, dir);
+  if (!target) { toast(dir > 0 ? "これより後の敗北はありません" : "これより前の敗北はありません"); return; }
+  sequence = null; jump(defeatStart(target)); toast("敗北 " + target.label);
+}
+function stepRound(dir) {
+  if (!marks) return;
+  const target = relative(marks.rounds, (r) => r.start, dir);
+  if (!target) { toast(dir > 0 ? "最後のラウンドです" : "最初のラウンドです"); return; }
+  sequence = null; jump(target.start); toast("ラウンド " + target.label);
+}
+function setSpeed(dir) {
+  let i = SPEEDS.indexOf(v.playbackRate); if (i < 0) i = SPEEDS.indexOf(1);
+  i = Math.min(SPEEDS.length - 1, Math.max(0, i + dir)); v.playbackRate = SPEEDS[i]; toast("速度 ×" + SPEEDS[i]);
+}
+function frameStep(dir) { v.pause(); sequence = null; jump(v.currentTime + dir / 60); }
+function togglePlay() { v.paused ? v.play() : v.pause(); }
+function setFullscreen(on) { fullscreen = on; document.body.classList.toggle("full", on); send({ cmd: "fullscreen", on }); }
+
+/* ---------- 設定 ----------
+   画面の値は draft に持ち、「保存」でまとめて送る。変換は元に戻せないので、操作のたびには保存しない。
+   値の範囲は Rust 側（Config::check）でも確かめる。 */
+let prefs = { default_speed: 1, autoplay: false, defeat_preroll: 4, seek_seconds: 5 };
+let stored = null;      // 保存されている状態（/api/settings の応答）
+let draft = null;       // 画面の値 { config, autostart, start_menu }
+let leaving = false;    // 保存していない変更があるのに戻ろうとした
+let residentTimer = 0;
+
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? {} : { method: "POST", body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+const pickDraft = (s) => JSON.parse(JSON.stringify({ config: s.config, autostart: s.autostart, start_menu: s.start_menu }));
+const isDirty = () => stored !== null && JSON.stringify(draft) !== JSON.stringify(pickDraft(stored));
+async function loadPrefs() {
+  try { prefs = (await api("/api/settings")).config; } catch (e) { toast("設定を読めません: " + e.message); }
+}
+async function openSettings() {
+  if (!$("settings").classList.contains("hidden")) return;
+  if (fullscreen) setFullscreen(false);
+  if (cur) closeWatch();
+  try { stored = await api("/api/settings"); } catch (e) { toast(e.message); return; }
+  draft = pickDraft(stored); leaving = false;
+  $("list").classList.add("hidden"); $("settings").classList.remove("hidden");
+  setMessage(""); renderSettings(); $("setBody").scrollTop = 0; $("setBack").focus({ preventScroll: true });
+  clearInterval(residentTimer); residentTimer = setInterval(pollResident, 1000);
+}
+function closeSettings() {
+  if (isDirty() && !leaving) { leaving = true; setMessage("保存していない変更があります。もう一度戻ると、変更を捨てます。", "bad"); return; }
+  clearInterval(residentTimer);
+  $("settings").classList.add("hidden"); $("list").classList.remove("hidden");
+  loadList(); $("openSettings").focus({ preventScroll: true });
+}
+async function pollResident() {
+  let now;
+  try { now = await api("/api/resident"); } catch { return; }
+  if (stored && now !== stored.resident) { stored.resident = now; renderResident(); }
+}
+function setMessage(text, kind) { const m = $("setMsg"); m.textContent = text; m.className = kind || "muted"; }
+function changed() {
+  leaving = false;
+  const dirty = isDirty();
+  $("setSave").disabled = $("setUndo").disabled = !dirty;
+  setMessage(dirty ? "保存していない変更があります" : "");
+}
+async function saveSettings() {
+  const bad = $("setCols").querySelector(".num:invalid");
+  if (bad) { bad.focus(); setMessage("赤い枠の数字を直してください（" + bad.min + "〜" + bad.max + "）", "bad"); return; }
+  $("setSave").disabled = true;
+  try {
+    stored = await api("/api/settings", draft);
+    draft = pickDraft(stored); prefs = stored.config;
+    renderSettings(); setMessage("保存しました", "good");
+  } catch (e) { changed(); setMessage(e.message, "bad"); }
+}
+
+/* 部品。どれも draft を直接書き換え、ほかの行に影響するときだけ描き直す */
+const conf = (key) => ({ get: () => draft.config[key], set: (x) => { draft.config[key] = x; } });
+const own = (key) => ({ get: () => draft[key], set: (x) => { draft[key] = x; } });
+let setIds = 0;
+function setRow(title, desc, control, opt) {
+  const o = opt || {};
+  const row = el("div", "set" + (o.wrap ? " wrap" : "") + (o.off ? " off" : ""));
+  const what = el(control.tagName === "INPUT" ? "label" : "div", "what", title);
+  what.id = "set" + (++setIds);
+  if (desc) what.append(el("small", "", desc));
+  const ctl = el("div", "ctl"); ctl.append(control); row.append(what, ctl);
+  if (control.tagName === "INPUT") { control.id = what.id + "c"; what.htmlFor = control.id; }
+  else { control.setAttribute("role", control.getAttribute("role") || "group"); control.setAttribute("aria-labelledby", what.id); }
+  if (o.off) for (const x of [control, ...control.querySelectorAll("button,input,select")]) x.disabled = true;
+  return row;
+}
+function toggle(ref, redraw) {
+  const c = el("input", "sw"); c.type = "checkbox"; c.checked = ref.get();
+  c.onchange = () => { ref.set(c.checked); if (redraw) renderSettings(c); changed(); };
+  return c;
+}
+function choice(ref, options, redraw) {
+  const box = el("div", "seg-ctl"); box.setAttribute("role", "radiogroup");
+  // 設定ファイルを直接書き換えた値も、消さずに選択肢として見せる
+  const list = options.some(([x]) => x === ref.get()) ? options : [...options, [ref.get(), String(ref.get())]];
+  const buttons = list.map(([value, label]) => {
+    const b = el("button", "btn frame flat", label); b.type = "button"; b.setAttribute("role", "radio");
+    b.onclick = () => { ref.set(value); mark(); if (redraw) redraw(); changed(); };
+    return b;
+  });
+  const mark = () => buttons.forEach((b, i) => { const on = list[i][0] === ref.get(); b.setAttribute("aria-checked", String(on)); b.tabIndex = on ? 0 : -1; });
+  box.onkeydown = (ev) => {
+    const dir = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[ev.key]; if (!dir) return;
+    ev.preventDefault();
+    const next = buttons[(buttons.indexOf(document.activeElement) + dir + buttons.length) % buttons.length];
+    next.click(); next.focus();
+  };
+  mark(); box.append(...buttons);
+  return box;
+}
+function number(ref, min, max, step, unit, redraw) {
+  const box = el("div", "ctl");
+  const input = el("input", "num dot"); input.type = "number"; input.min = min; input.max = max; input.step = 1; input.required = true; input.value = ref.get();
+  const apply = () => { if (input.checkValidity()) { ref.set(Number(input.value)); if (redraw) redraw(); } changed(); };
+  input.oninput = apply;
+  const nudge = (name, label, dir) => {
+    const b = el("button", "btn frame icon"); b.type = "button"; b.setAttribute("aria-label", label); b.append(iconEl(name));
+    b.onclick = () => {
+      // 5 刻みなら 15 → 20 のように、切りのよい値へ揃える
+      const now = Number(input.value) || 0;
+      const next = dir > 0 ? Math.floor(now / step) * step + step : Math.ceil(now / step) * step - step;
+      input.value = Math.min(max, Math.max(min, next)); apply();
+    };
+    return b;
+  };
+  box.append(nudge("minus", "減らす", -1), input, nudge("plus", "増やす", 1), el("span", "unit", unit));
+  return box;
+}
+function dropdown(ref, options, read) {
+  const s = el("select");
+  for (const [value, label] of options) { const o = el("option", "", label); o.value = value; s.append(o); }
+  s.value = String(ref.get());
+  s.onchange = () => { ref.set(read ? read(s.value) : s.value); changed(); };
+  return s;
+}
+function group(iconName, title, rows) {
+  const g = el("section", "group frame flat"); const h = el("h2", "dot");
+  h.append(iconEl(iconName), title); g.append(h, ...rows.filter(Boolean));
+  return g;
+}
+
+const hourly = (mbps) => (mbps * 3600 / 8 / 1000).toFixed(1) + " GB";
+// この設定で、これから小さくされる録画の数（Rust 側の選び方と同じ条件）
+const waiting = () => !draft.config.convert_old ? 0 : entries.slice(draft.config.keep_recent)
+  .filter((e) => e.analysis === "done" && !e.conversion.skip && e.conversion.quality === "original").length;
+
+/* 描き直しても、操作していた部品にフォーカスを残す */
+function renderSettings(from) {
+  const at = from ? [...$("setCols").querySelectorAll("input,button,select")].indexOf(from) : -1;
+  const c = draft.config;
+  const left = el("div", "setcol"), right = el("div", "setcol");
+
+  const volume = c.microphone;
+  const mics = [["", "Windows の既定のマイク"], ...stored.microphones.map((m) => [m.id, m.name])];
+  if (c.mic_device && !mics.some(([id]) => id === c.mic_device)) mics.push([c.mic_device, "つながっていないマイク"]);
+  const size = el("div", "note");
+  const showSize = () => { size.textContent = "1 時間あたり約 " + hourly(c.video_mbps + 0.2) + "。この項目の変更は、次の録画から効きます。"; };
+  showSize();
+  left.append(group("rec", "録画", [
+    setRow("試合を自動で録画する", "録画中に切ると、その試合の録画もそこで終わります", toggle(conf("enabled"))),
+    setRow("画質", "数字は 1 秒あたりのデータ量（Mbps）", choice(conf("video_mbps"), [[6, "低 6"], [8, "中 8"], [12, "高 12"], [20, "最高 20"]], showSize), { wrap: true }),
+    setRow("大きさ", "画面がこれより大きいときだけ縮めます", choice(conf("max_height"), [[0, "画面のまま"], [1440, "1440p"], [1080, "1080p"], [720, "720p"]]), { wrap: true }),
+    setRow("なめらかさ", "1 秒あたりのコマ数", choice(conf("fps"), [[30, "30"], [60, "60"]])),
+    setRow("マウスカーソルも映す", "", toggle(conf("capture_cursor"))),
+    setRow("マイクも録音する", "ゲームの音に混ぜて録ります", toggle(conf("microphone"), true)),
+    setRow("マイク", stored.microphone_error || "見つからないときは、既定のマイクで録ります", dropdown(conf("mic_device"), mics), { wrap: true, off: !volume }),
+    setRow("マイクの音量", "100 で録ったままの大きさ", number(conf("mic_volume"), 0, 300, 10, "%"), { off: !volume }),
+    size,
+  ]));
+
+  const folder = el("div", "ctl"); folder.style.width = "100%";
+  const path = el("span", "path", c.output_dir); path.title = c.output_dir;
+  const pick = el("button", "btn frame", "変更"); pick.type = "button"; pick.prepend(iconEl("folder"));
+  pick.onclick = async () => {
+    pick.disabled = true;
+    try { const r = await api("/api/pick-folder", {}); if (r.path) { c.output_dir = r.path; path.textContent = path.title = r.path; } }
+    catch (e) { setMessage(e.message, "bad"); return; } finally { pick.disabled = false; }
+    changed();
+  };
+  folder.append(path, pick);
+  const folderRow = setRow("保存先", "変えても、今までの録画は元のフォルダーに残り、一覧には出なくなります", folder, { wrap: true });
+  folderRow.querySelector(".ctl").style.width = "100%";
+  left.append(group("folder", "保存", [
+    folderRow,
+    setRow("空きがこれより減ったら録画しない", stored.free === null ? "" : "今の空き " + Math.floor(stored.free / 2 ** 30) + " GB", number(conf("min_free_gb"), 1, 10000, 5, "GB")),
+  ]));
+
+  const warn = el("div", "note warnline");
+  const showWarn = () => {
+    const n = waiting(); warn.classList.toggle("hidden", n === 0);
+    warn.textContent = "この設定では、今ある録画のうち " + n + " 本がこれから小さくなります。元の画質には戻せません。";
+  };
+  showWarn();
+  const off = !c.convert_old;
+  right.append(group("shrink", "古い録画を小さくする", [
+    stored.ffmpeg ? null : el("div", "note warnline", "ffmpeg が見つからないため、今は小さくできません。"),
+    setRow("自動で小さくする", "試合中は動きません。残したい録画は、一覧の「変換しない」で外せます", toggle(conf("convert_old"), true)),
+    setRow("そのまま残す試合の数", "新しい順に数え、これより古い録画を小さくします", number(conf("keep_recent"), 0, 9999, 1, "試合", showWarn), { off }),
+    setRow("小さくしたあとの画質", "数字は 1 時間あたりの大きさの目安", choice(conf("convert_kbps"), [1300, 2000, 3000, 5000].map((k, i) => [k, ["小", "中", "大", "特大"][i] + " " + hourly(k / 1000 + 0.2)])), { wrap: true, off }),
+    setRow("TFT を閉じている間だけ動かす", "切ると、試合の合間のロビーでも動きます", toggle(conf("convert_only_when_closed")), { off }),
+    warn,
+  ]));
+
+  const status = el("div", "ctl"); status.id = "resident";
+  right.append(group("power", "起動と表示", [
+    setRow("録画アプリ", "裏で試合の始まりを待つアプリ", status),
+    setRow("Windows の起動時に自動で始める", "", toggle(own("autostart"))),
+    setRow("タスクトレイにアイコンを出す", "隠しても録画は続きます。録画アプリをもう一度起動すると、この画面が開きます", toggle(conf("tray_icon"), true)),
+    setRow("録画に失敗したら通知する", c.tray_icon ? "" : "タスクトレイのアイコンを隠している間は出せません", toggle(conf("notify_errors")), { off: !c.tray_icon }),
+    setRow("この画面をタスクバーに出す", "", toggle(conf("taskbar"))),
+    setRow("スタートメニューに登録する", "「TFT 録画」で検索して開けます", toggle(own("start_menu"))),
+    setRow("試合が終わったらこの画面を開く", "録画の解析が済んだところで開きます", toggle(conf("open_after_match"))),
+  ]));
+
+  left.append(group("play", "再生", [
+    setRow("開いたらすぐ再生する", "", toggle(conf("autoplay"))),
+    setRow("はじめの再生速度", "", dropdown(conf("default_speed"), SPEEDS.map((s) => [s, "x" + s]), Number)),
+    setRow("敗北の頭出し", "戦闘開始の何秒前から見せるか", number(conf("defeat_preroll"), 0, 60, 1, "秒前")),
+    setRow("← → キーで動く長さ", "", number(conf("seek_seconds"), 1, 120, 5, "秒")),
+  ]));
+
+  $("setCols").replaceChildren(left, right);
+  renderResident(); changed();
+  if (at >= 0) $("setCols").querySelectorAll("input,button,select")[at].focus({ preventScroll: true });
+}
+function renderResident() {
+  const box = $("resident"); if (!box) return;
+  const state = stored.resident;
+  const label = { stopped: "止まっています", waiting: "動いています", recording: "録画中" }[state];
+  const b = el("button", "btn frame sm", state === "stopped" ? "起動する" : state === "recording" ? "録画を保存して終了" : "終了する"); b.type = "button";
+  b.onclick = async () => {
+    b.disabled = true;
+    try { await api(state === "stopped" ? "/api/resident/start" : "/api/resident/quit", {}); } catch (e) { setMessage(e.message, "bad"); b.disabled = false; }
+  };
+  const log = el("button", "btn frame sm", "記録を見る"); log.type = "button";
+  log.onclick = () => api("/api/log", {}).catch((e) => setMessage(e.message, "bad"));
+  box.replaceChildren(statItem(label, state === "stopped" ? "bad" : "good"), b, log);
+}
+$("openSettings").onclick = openSettings;
+$("setBack").onclick = closeSettings;
+$("setSave").onclick = saveSettings;
+$("setUndo").onclick = () => { draft = pickDraft(stored); renderSettings(); };
+$("setDefault").onclick = () => {
+  // 保存先は人によって違うので、初期値には戻さない
+  draft.config = { ...stored.defaults, output_dir: draft.config.output_dir };
+  renderSettings(); if (isDirty()) setMessage("初期値を入れました。保存すると反映されます");
+};
+document.addEventListener("keydown", (ev) => {
+  if ($("settings").classList.contains("hidden")) return;
+  if (ev.key === "Escape") { ev.preventDefault(); closeSettings(); }
+  if (ev.key === "s" && ev.ctrlKey) { ev.preventDefault(); if (isDirty()) saveSettings(); }
+});
+
+/* ---------- クリップ ----------
+   範囲を選んで切り出す。上のタイムラインには範囲の位置だけを重ね、細かい調整は範囲の前後だけを広げた帯（#cutStrip）でする。
+   長さの上限は Rust 側（clips.rs）でも確かめる。 */
+const CUT_MIN = 1, CUT_MAX = 600, CUT_SMALL_MAX = 100, CUT_DEFAULT = 30;
+const CUT_KEY = "tft-player.clip-quality";
+let cut = null;          // 範囲を選んでいる間 { start, end, view: [左端, 右端], playing }
+let making = false;      // クリップを作っている
+let cutQuality = "high";
+try { if (localStorage.getItem(CUT_KEY) === "small") cutQuality = "small"; } catch { /* 読めない環境では「きれい」から始める */ }
+const fmtTenth = (s) => { const t = Math.round(s * 10), m = Math.floor(t / 600), x = t % 600; return m + ":" + String(Math.floor(x / 10)).padStart(2, "0") + "." + x % 10; };
+const videoEnd = () => v.duration || duration();
+
+function cutMessage(text, kind) { const m = $("cutMsg"); m.textContent = text; m.className = kind || "muted"; $("cutDone").replaceChildren(); }
+const cutInputs = { start: $("cutStart"), end: $("cutEnd") };
+// 「5:54.3」「1:02:03.4」「354.3」を秒にする。読めなければ null。全角の数字とコロンも受け付ける
+function parseTime(text) {
+  const m = /^(?:(?:(\d+):)?(\d+):)?(\d+(?:\.\d*)?)$/.exec(text.normalize("NFKC").trim());
+  if (!m || (m[2] !== undefined && +m[3] >= 60) || (m[1] !== undefined && +m[2] >= 60)) return null;
+  return Math.round(((+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + +m[3]) * 10) / 10;
+}
+// 数字で決めた時刻にする。範囲の都合で変わった値は、黙って変えずに知らせる
+function setCutTime(side, t) {
+  const other = side === "start" ? "end" : "start", before = cut[other];
+  v.pause(); sequence = null; setCut(side, t); refitCut(); renderCut(); showCut(side);
+  if (Math.abs(cut[side] - t) > 0.05) cutMessage("録画の長さに合わせて " + fmtTenth(cut[side]) + " にしました");
+  else if (cut[other] !== before) cutMessage((other === "end" ? "終わり" : "開始") + "も動かしました（長さは 1 秒から 10 分まで）");
+  else cutMessage("");
+}
+// 0.1 秒の刻みに揃えてから動かす
+const stepCut = (side, dir) => setCutTime(side, Math.max(0, Math.round(cut[side] * 10) + dir) / 10);
+function endTyping(input) { delete input.dataset.typing; input.classList.remove("bad"); }
+function commitTime(side) {
+  const input = cutInputs[side];
+  if (!cut || !input.dataset.typing) return true;
+  const t = parseTime(input.value);
+  if (t === null) { input.classList.add("bad"); cutMessage("時刻は 5:54.3 のように入れてください", "bad"); return false; }
+  endTyping(input); setCutTime(side, t);
+  return true;
+}
+for (const [side, input] of Object.entries(cutInputs)) {
+  input.onfocus = () => input.select();
+  input.oninput = () => { input.dataset.typing = "1"; input.classList.remove("bad"); };
+  // 読めないまま離れたら、元の時刻に戻す
+  input.onblur = () => { if (!commitTime(side)) { endTyping(input); renderCut(); } };
+  input.onkeydown = (ev) => {
+    if (ev.isComposing) return;
+    if (ev.key === "Enter") { ev.preventDefault(); if (commitTime(side)) input.select(); }
+    else if (ev.key === "Escape") { ev.preventDefault(); endTyping(input); cutMessage(""); renderCut(); input.blur(); }
+    else if (ev.key === "ArrowUp" || ev.key === "ArrowDown") { ev.preventDefault(); if (commitTime(side)) { stepCut(side, ev.key === "ArrowUp" ? 1 : -1); input.select(); } }
+  };
+}
+for (const b of document.querySelectorAll("[data-cut-step]")) b.onclick = () => stepCut(b.dataset.cutStep, +b.dataset.dir);
+function openCut() {
+  if (!cur || cur.clip || cut || !v.duration) return;
+  // はじめは今いるラウンド全体。ラウンドの印が無い位置では、直前の 30 秒
+  const round = currentRound(), end = Math.min(videoEnd(), round ? round.end : Math.max(v.currentTime, CUT_DEFAULT));
+  cut = { start: round ? round.start : Math.max(0, end - CUT_DEFAULT), end, view: null, playing: false };
+  document.body.classList.add("cutting"); $("bCut").classList.add("on"); $("bCut").setAttribute("aria-expanded", "true");
+  cutMessage(round ? round.label + " を選びました" : ""); fitCut(); renderCut();
+}
+function closeCut() {
+  cut = null; cutSeek = null;
+  Object.values(cutInputs).forEach(endTyping);
+  document.body.classList.remove("cutting"); $("bCut").classList.remove("on"); $("bCut").setAttribute("aria-expanded", "false");
+  $("tlCut").classList.add("hidden");
+}
+// 帯に出す区間。範囲の前後に、広げるための余白を付ける
+function fitCut() {
+  const pad = Math.max(10, (cut.end - cut.start) / 2);
+  cut.view = [Math.max(0, cut.start - pad), Math.min(videoEnd(), cut.end + pad)];
+}
+// つまみが端に寄ったか、範囲が小さくなりすぎたときだけ、帯の区間を取り直す
+function refitCut() {
+  const [a, b] = cut.view, w = b - a;
+  const near = (cut.start - a < w * 0.05 && a > 0) || (b - cut.end < w * 0.05 && b < videoEnd());
+  if (near || cut.end - cut.start < w / 4) fitCut();
+}
+// 動かした側の端を優先し、長さの下限と上限を守るように反対側を動かす
+function setCut(side, t) {
+  const last = videoEnd();
+  if (side === "start") {
+    cut.start = Math.min(Math.max(0, t), last - CUT_MIN);
+    cut.end = Math.min(Math.max(cut.end, cut.start + CUT_MIN), cut.start + CUT_MAX);
+  } else {
+    cut.end = Math.max(Math.min(last, t), CUT_MIN);
+    cut.start = Math.max(Math.min(cut.start, cut.end - CUT_MIN), cut.end - CUT_MAX);
+  }
+  cut.playing = false;
+}
+function setCutHere(side) { if (!cut) openCut(); if (!cut) return; setCut(side, v.currentTime); fitCut(); cutMessage(""); renderCut(); }
+const currentRound = () => marks ? marks.rounds.find((x) => isAt(x.start, x.end)) : undefined;
+function cutRound() {
+  const r = currentRound();
+  if (!r) { toast("この位置にラウンドの印がありません"); return; }
+  const fight = !r.draft && r.combat_start !== null;
+  cut.start = fight ? defeatStart(r) : r.start; cut.end = Math.min(videoEnd(), r.end + (fight ? 1 : 0)); cut.playing = false;
+  fitCut(); cutMessage(r.label + (fight ? " の戦闘を選びました" : " を選びました")); renderCut();
+}
+function playCut() { sequence = null; cut.playing = true; v.currentTime = cut.start; v.play(); }
+
+function renderCut() {
+  if (!cut) return;
+  const [a, b] = cut.view, at = (t) => Math.min(100, Math.max(0, 100 * (t - a) / (b - a))) + "%";
+  const band = $("cutBand"); band.replaceChildren();
+  const seg = (cls, from, to) => { if (to <= a || from >= b) return; const s = el("div", "seg " + cls); s.style.left = at(from); s.style.width = "calc(" + at(to) + " - " + at(from) + ")"; band.append(s); };
+  if (marks) {
+    for (const r of marks.rounds) if (!r.draft && r.combat_start !== null) seg("combat" + (r.outcome === "defeat" ? " def" : ""), r.combat_start, r.end);
+    for (const g of marks.augments) seg("aug", g.start, g.end);
+  }
+  const range = $("cutRange"); range.style.left = at(cut.start); range.style.width = "calc(" + at(cut.end) + " - " + at(cut.start) + ")";
+  for (const [id, t] of [["cutA", cut.start], ["cutB", cut.end]]) {
+    const h = $(id); h.style.left = at(t);
+    h.setAttribute("aria-valuemin", "0"); h.setAttribute("aria-valuemax", String(Math.round(videoEnd())));
+    h.setAttribute("aria-valuenow", t.toFixed(1)); h.setAttribute("aria-valuetext", fmtTenth(t));
+  }
+  const length = cut.end - cut.start;
+  // 入力の途中の文字は書き換えない
+  for (const [side, input] of Object.entries(cutInputs)) if (!input.dataset.typing) input.value = fmtTenth(cut[side]);
+  $("cutLength").textContent = fmtTenth(length);
+  const main = $("tlCut"); main.classList.remove("hidden"); main.style.left = pct(cut.start); main.style.width = (100 * length / duration()) + "%";
+  const long = cutQuality === "small" && length > CUT_SMALL_MAX + 0.01;
+  $("cutLong").classList.toggle("hidden", !long);
+  $("cutRound").disabled = !marks || !marks.rounds.length;
+  $("cutMake").disabled = !making && long;
+  $("cutMake").textContent = making ? "やめる" : "クリップを作る"; $("cutMake").classList.toggle("primary", !making);
+  $("cutGauge").classList.toggle("hidden", !making);
+  moveCutHead();
+}
+function moveCutHead() {
+  const [a, b] = cut.view, t = v.currentTime, h = $("cutHead");
+  h.classList.toggle("hidden", t < a || t > b); h.style.left = 100 * (t - a) / (b - a) + "%";
+}
+
+// つまみのドラッグ。動かしている端の絵を映しながら決める。移動が終わる前に次へ動いたら、最後の位置だけを追いかける
+let cutSeek = null;
+function showCut(side) {
+  const t = Math.min(cut[side], videoEnd() - 0.05);
+  if (v.seeking) cutSeek = t; else v.currentTime = t;
+}
+v.addEventListener("seeked", () => { if (cutSeek !== null) { v.currentTime = cutSeek; cutSeek = null; } });
+for (const [id, side] of [["cutA", "start"], ["cutB", "end"]]) {
+  const h = $(id);
+  h.onpointerdown = (ev) => { if (ev.button !== 0) return; ev.preventDefault(); h.focus(); h.setPointerCapture(ev.pointerId); v.pause(); sequence = null; cutMessage(""); };
+  h.onpointermove = (ev) => {
+    if (!cut || !h.hasPointerCapture(ev.pointerId)) return;
+    const box = $("cutStrip").getBoundingClientRect(), [a, b] = cut.view;
+    setCut(side, a + Math.min(1, Math.max(0, (ev.clientX - box.left) / box.width)) * (b - a)); renderCut(); showCut(side);
+  };
+  h.onlostpointercapture = () => { if (!cut) return; refitCut(); renderCut(); showCut(side); };
+  h.onclick = (ev) => ev.stopPropagation();
+  h.onkeydown = (ev) => {
+    const dir = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[ev.key]; if (!dir) return;
+    ev.preventDefault(); ev.stopPropagation(); v.pause();
+    setCut(side, cut[side] + dir * (ev.shiftKey ? 1 : 0.1)); refitCut(); cutMessage(""); renderCut(); showCut(side);
+  };
+}
+$("cutStrip").onclick = (ev) => {
+  const box = $("cutStrip").getBoundingClientRect(), [a, b] = cut.view;
+  jump(a + (ev.clientX - box.left) / box.width * (b - a));
+};
+const cutQualities = [...document.querySelectorAll("#cutQuality button")];
+function setCutQuality(value) {
+  cutQuality = value;
+  for (const b of cutQualities) { const on = b.dataset.value === value; b.setAttribute("aria-checked", String(on)); b.tabIndex = on ? 0 : -1; }
+  try { localStorage.setItem(CUT_KEY, value); } catch { /* 保存できない環境では、この起動の間だけ有効 */ }
+  renderCut();
+}
+for (const b of cutQualities) b.onclick = () => setCutQuality(b.dataset.value);
+$("cutQuality").onkeydown = (ev) => {
+  if (!ev.key.startsWith("Arrow")) return;
+  ev.preventDefault(); ev.stopPropagation();
+  const next = cutQualities.find((b) => b.dataset.value !== cutQuality); setCutQuality(next.dataset.value); next.focus();
+};
+
+function clipButtons(name) {
+  const copy = el("button", "btn frame sm"); copy.type = "button"; copy.append(iconEl("copy"), "コピー"); copy.title = "ファイルをコピー（チャットなどに貼り付けられます）";
+  copy.onclick = () => api("/api/clip/copy", name).then(() => toast("コピーしました。Ctrl+V で貼り付けられます"), (e) => toast(e.message));
+  const show = el("button", "btn frame sm icon"); show.type = "button"; show.append(iconEl("folder"));
+  show.title = "フォルダーで表示"; show.setAttribute("aria-label", "フォルダーで表示"); show.onclick = () => send({ cmd: "reveal_clip", name });
+  return [copy, show];
+}
+async function makeClip() {
+  if (making) { api("/api/clip/cancel", {}).catch((e) => cutMessage(e.message, "bad")); return; }
+  const source = cur.name, order = { name: source, start: +cut.start.toFixed(3), end: +cut.end.toFixed(3), quality: cutQuality };
+  making = true; $("cutFill").style.width = "0"; cutMessage("作っています"); renderCut();
+  const timer = setInterval(async () => {
+    try { const p = await api("/api/clip"); if (p !== null) $("cutFill").style.width = Math.round(p * 100) + "%"; } catch { /* 次の回で取り直す */ }
+  }, 300);
+  let made = null, failed = "";
+  try { made = await api("/api/clip", order); } catch (e) { failed = e.message; }
+  clearInterval(timer); making = false;
+  // 作っている間に、ほかの画面へ移ったり別の録画を開いたりしていることがある
+  if (cut && cur.name === source) {
+    cutMessage(made ? "作りました（" + gb(made.size) + "）" : failed, made ? "good" : "bad");
+    if (made) $("cutDone").replaceChildren(...clipButtons(made.name));
+  } else toast(made ? "クリップを作りました" : failed);
+  renderCut();
+  if (made && !cur) loadList();
+}
+$("bCut").onclick = () => cut ? closeCut() : openCut();
+$("cutClose").onclick = closeCut;
+$("cutStartHere").onclick = () => setCutHere("start");
+$("cutEndHere").onclick = () => setCutHere("end");
+$("cutRound").onclick = cutRound;
+$("cutPlay").onclick = playCut;
+$("cutMake").onclick = makeClip;
+setCutQuality(cutQuality);
+
+/* ---------- クリップの一覧 ---------- */
+let clips = [];
+let tab = "recordings";
+// 自動で付けた名前から、元の録画と範囲を読む。名前を変えたクリップは null
+function clipOrigin(name) {
+  const m = /^(TFT (\d{4})-(\d{2})-(\d{2}) (\d{2})-(\d{2})-\d{2}) (\d+)m(\d{2})s-(\d+)m(\d{2})s/.exec(name);
+  if (!m) return null;
+  return { source: m[1] + ".mp4", started: m[2] + "/" + m[3] + "/" + m[4] + " " + m[5] + ":" + m[6], start: m[7] * 60 + +m[8], end: m[9] * 60 + +m[10] };
+}
+function clipTitle(name) { const o = clipOrigin(name); return o ? shortDate(o.started) : name.replace(/\.mp4$/, ""); }
+function setTab(next) {
+  tab = next; picked.clear();
+  for (const b of document.querySelectorAll("#tabs button")) { const on = b.dataset.tab === tab; b.setAttribute("aria-pressed", String(on)); }
+  loadList();
+}
+for (const b of document.querySelectorAll("#tabs button")) b.onclick = () => setTab(b.dataset.tab);
+function clipCard(c) {
+  const card = el("article", "card frame"), origin = clipOrigin(c.name);
+  const open = el("button", "open"); open.type = "button"; open.setAttribute("aria-label", clipTitle(c.name) + " のクリップを開く"); open.onclick = () => openWatch(c.name, true);
+  const thumb = el("span", "thumb");
+  if (c.thumb) { const img = el("img"); img.src = "/clip-thumb/" + enc(c.name) + "?" + c.size; img.alt = ""; thumb.append(img); }
+  else thumb.append(iconEl("cart", "deco"), el("span", "", "サムネイルなし"));
+  if (origin) { const chip = el("span", "chip frame"); chip.append(el("span", "dot", fmt(origin.end - origin.start))); thumb.append(chip); }
+  const date = el("span", "date"); date.title = c.name;
+  date.append(el("span", origin ? "dot" : "path", clipTitle(c.name)), el("span", "size", gb(c.size)));
+  open.append(thumb, date);
+  const meta = el("div", "meta"), info = el("div", "info"), act = el("div", "act");
+  if (origin) info.append(statItem(fmt(origin.start) + " – " + fmt(origin.end)));
+  act.append(...clipButtons(c.name), deleteButton(c)); meta.append(info, act);
+  card.append(open, meta, pickBox(card, c));
+  return card;
+}
+function renderClipSide() {
+  const side = $("side"), origin = clipOrigin(cur.name);
+  const row = el("div", "line"); row.append(...clipButtons(cur.name));
+  side.replaceChildren(el("div", "clipname", cur.name.replace(/\.mp4$/, "")), row);
+  if (!origin || !entries.some((e) => e.name === origin.source)) return;
+  const back = el("button", "btn frame", "元の録画のこの場面を開く"); back.type = "button";
+  back.onclick = () => openWatch(origin.source, false, origin.start);
+  side.append(back);
+}
+
+/* ---------- 自前の操作列 ---------- */
+function syncControls() {
+  $("bPlay").innerHTML = iconSvg(v.paused ? "play" : "pause");
+  $("bPlay").setAttribute("aria-label", v.paused ? "再生" : "停止");
+  $("bPlay").title = (v.paused ? "再生" : "停止") + "（Space）";
+  $("bMute").innerHTML = iconSvg(v.muted || v.volume === 0 ? "mute" : "vol");
+  $("vol").value = v.muted ? 0 : v.volume;
+  $("speedLabel").firstChild.textContent = "x" + v.playbackRate;
+}
+$("bPlay").onclick = togglePlay;
+$("bPrev").onclick = () => frameStep(-1);
+$("bNext").onclick = () => frameStep(1);
+$("bSlower").onclick = () => setSpeed(-1);
+$("bFaster").onclick = () => setSpeed(1);
+$("speedLabel").onclick = () => { v.playbackRate = 1; toast("速度 ×1"); };
+$("bMute").onclick = () => { v.muted = !v.muted; };
+$("vol").oninput = () => { v.volume = +$("vol").value; v.muted = false; };
+$("bFull").onclick = () => setFullscreen(!fullscreen);
+for (const type of ["play", "pause", "volumechange", "ratechange"]) v.addEventListener(type, syncControls);
+v.onclick = togglePlay;
+
+/* ---------- 凡例とキーの説明（? で開閉。選んだ状態を覚える。初回は開く）---------- */
+function setHelp(on) {
+  $("help").classList.toggle("hidden", !on);
+  $("bHelp").setAttribute("aria-expanded", String(on));
+  $("bHelp").classList.toggle("on", on);
+}
+$("bHelp").onclick = () => {
+  const on = $("help").classList.contains("hidden");
+  setHelp(on);
+  try { localStorage.setItem(HELP_KEY, on ? "1" : "0"); } catch { /* 保存できない環境では、この起動の間だけ有効 */ }
+};
+let savedHelp = null;
+try { savedHelp = localStorage.getItem(HELP_KEY); } catch { /* 読めない環境では初回と同じ（開く） */ }
+setHelp(savedHelp !== "0");
+
+document.addEventListener("keydown", (ev) => {
+  if (!cur || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+  if (ev.target && ev.target.tagName === "INPUT") return;
+  const key = ev.key;
+  // ボタンにフォーカスがあるとき、Space と Enter はそのボタンを押す動作に任せる
+  if (ev.target && ev.target.tagName === "BUTTON" && (key === " " || key === "Enter")) return;
+  const handled = (() => {
+    if (key === " " || key === "k") { togglePlay(); return true; }
+    if (key === "ArrowLeft" || key === "ArrowRight") {
+      const dir = key === "ArrowRight" ? 1 : -1;
+      if (ev.shiftKey) stepRound(dir); else { sequence = null; jump(v.currentTime + prefs.seek_seconds * dir); toast((dir > 0 ? "+" : "-") + prefs.seek_seconds + "秒"); }
+      return true;
+    }
+    if (key === "[") { stepDefeat(-1); return true; }
+    if (key === "]") { stepDefeat(1); return true; }
+    if (key === "-" || key === "_") { setSpeed(-1); return true; }
+    if (key === "+" || key === "=" || key === ";") { setSpeed(1); return true; }
+    if (key === "," || key === ".") { frameStep(key === "." ? 1 : -1); return true; }
+    if (key === "c" || key === "C") { if (cut) closeCut(); else openCut(); return true; }
+    if ((key === "i" || key === "I" || key === "o" || key === "O") && !cur.clip) { setCutHere(key.toLowerCase() === "i" ? "start" : "end"); return true; }
+    if (key === "f" || key === "F") { setFullscreen(!fullscreen); return true; }
+    if (key === "Escape") { if (cut) closeCut(); else if (fullscreen) setFullscreen(false); else closeWatch(); return true; }
+    return false;
+  })();
+  if (handled) ev.preventDefault();
+});
+document.addEventListener("dblclick", (ev) => { if (cur && ev.target === v) setFullscreen(!fullscreen); });
+
+// 広いウィンドウでは大きい配置にする。境目をまたいでも、動画・再生位置・操作はそのまま
+const WIDE = matchMedia("(min-width:1800px) and (min-height:1000px)");
+function applyWide() { document.documentElement.classList.toggle("big", WIDE.matches); if (cur) renderTimeline(); }
+WIDE.addEventListener("change", applyWide);
+applyWide();
+hydrateIcons(document);
+syncControls();
+loadPrefs().then(loadList).then(() => { pollJobs(); if (location.hash === "#settings") openSettings(); });
+</script>
+</body>
+</html>

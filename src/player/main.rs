@@ -7,6 +7,7 @@ mod clips;
 mod jobs;
 mod server;
 mod settings;
+mod shots;
 mod trash;
 
 use serde::Deserialize;

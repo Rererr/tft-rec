@@ -3,6 +3,7 @@
 use crate::clips::{self, Clips};
 use crate::jobs::Jobs;
 use crate::settings::{self, Settings};
+use crate::shots;
 use crate::trash;
 use serde_json::{Value, json};
 use std::io::{Read, Seek, SeekFrom};
@@ -209,7 +210,10 @@ impl Server {
             }
             "/api/clip/copy" => self.copy_clip(body).map(done),
             "/api/log" => self.settings.open_log().map(done),
-            _ => return error_reply(StatusCode::NOT_FOUND, "見つかりません"),
+            _ => match path.strip_prefix("/api/shot/").and_then(percent_decode) {
+                Some(target) => shots::save(&self.dir(), &target, body),
+                None => return error_reply(StatusCode::NOT_FOUND, "見つかりません"),
+            },
         };
         match result {
             Ok(value) => json_reply(&value),

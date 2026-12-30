@@ -1,6 +1,7 @@
 Third-party licenses
 
-The Rust standard library is also linked: https://www.rust-lang.org/policies/licenses
+The Rust standard library is also linked: see RUST-LIBRARY-LICENSES.html in the release zip
+or https://www.rust-lang.org/policies/licenses
 
 ================================================================================
 bitflags 2.13.2 (MIT OR Apache-2.0)

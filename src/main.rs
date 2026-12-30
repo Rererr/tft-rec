@@ -3,11 +3,12 @@
 mod audio;
 mod log_watch;
 mod recorder;
+mod session_end;
 mod timeline;
 mod win;
 
 use log_watch::{LogTail, MatchEvent};
-use recorder::{Recorder, Summary};
+use recorder::{Recorder, Summary, Warning};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -33,6 +34,13 @@ use windows::core::{HSTRING, w};
 
 const TFT_EXE: &str = "TFTClient-Win64-Shipping.exe";
 const SLOW_CHECK: Duration = Duration::from_secs(5);
+/// 録画に失敗してからやり直すまでの時間。続けて失敗するたびに倍にする
+const RETRY_FIRST: Duration = Duration::from_secs(15);
+const RETRY_LONGEST: Duration = Duration::from_secs(120);
+/// 起動直後はログの入れ替え中で、無いことがある
+const LOG_GRACE: Duration = Duration::from_secs(60);
+const UNREADABLE_LOG: &str = "TFT のログを読めません";
+const NO_LOG: &str = "TFT のログが見つからず、試合の始まりが分かりません";
 const PLAYER_EXE: &str = "tft-player.exe";
 /// tray-icon がアイコンに付ける番号は公開されていないので、通知を出すときにこの範囲を順に試す
 const TRAY_UIDS: std::ops::RangeInclusive<u32> = 1..=4;
@@ -48,6 +56,8 @@ enum Status {
 
 struct Shared {
     config: Config,
+    /// これから通知すること
+    notices: Vec<Warning>,
     status: Status,
     quit: bool,
 }
@@ -76,13 +86,45 @@ impl Logger {
     }
 }
 
+/// 録画に失敗したとき、いつやり直すか。
+struct Retry {
+    at: Option<Instant>,
+    wait: Duration,
+}
+
+impl Default for Retry {
+    fn default() -> Self {
+        Self {
+            at: None,
+            wait: RETRY_FIRST,
+        }
+    }
+}
+
+impl Retry {
+    fn ready(&self, now: Instant) -> bool {
+        self.at.is_none_or(|at| now >= at)
+    }
+
+    /// 始めるたびに呼ぶ。次に始められる時刻を先へ延ばす。
+    fn started(&mut self, now: Instant) {
+        self.at = Some(now + self.wait);
+        self.wait = (self.wait * 2).min(RETRY_LONGEST);
+    }
+}
+
 struct Worker {
     shared: Arc<Mutex<Shared>>,
     logger: Logger,
     tail: LogTail,
     in_match: bool,
-    /// この試合の録画を開始しようとしたか。失敗や中断のあと毎秒やり直さないための印
-    attempted: bool,
+    /// TFT が動いているのにログが無い状態が始まった時刻
+    log_missing_since: Option<Instant>,
+    retry: Retry,
+    /// 最後にログへ書いた失敗。同じ失敗を毎秒書かないために覚えておく
+    last_error: Option<String>,
+    /// この試合（または試合の合間）で、失敗をもう通知したか
+    notified: bool,
     recorder: Option<Recorder>,
     /// 録画中のファイルの保存先。途中で設定が変わっても、空き容量はこちらを見る
     recording_dir: PathBuf,
@@ -102,17 +144,36 @@ impl Worker {
     fn run(mut self) {
         let mut last_slow_check: Option<Instant> = None;
         loop {
+            let was_in_match = self.in_match;
             match self.tail.poll() {
                 Ok(Some(event)) => self.in_match = event == MatchEvent::Started,
-                Ok(None) => {}
-                Err(e) => self.fail(format!("TFT のログを読めません: {e}")),
+                Ok(None) => self.recovered(UNREADABLE_LOG),
+                Err(e) => self.fail(format!("{UNREADABLE_LOG}: {e}")),
             }
-            if self.in_match && last_slow_check.is_none_or(|t| t.elapsed() >= SLOW_CHECK) {
+            if last_slow_check.is_none_or(|t| t.elapsed() >= SLOW_CHECK) {
                 last_slow_check = Some(Instant::now());
-                self.check_environment();
+                if self.in_match {
+                    self.check_environment();
+                } else {
+                    self.check_log();
+                }
             }
-            if !self.in_match {
-                self.attempted = false;
+            if let Some(warning) = self.recorder.as_ref().and_then(Recorder::warning) {
+                self.logger
+                    .write(&format!("{}: {}", warning.title, warning.message));
+                lock(&self.shared).notices.push(warning);
+            }
+            if self.in_match != was_in_match {
+                self.notified = false;
+                self.last_error = None;
+            }
+            if self.in_match && !was_in_match {
+                self.retry = Retry::default();
+                // 前の試合の失敗を、今の試合の状態として見せ続けない
+                let mut shared = lock(&self.shared);
+                if matches!(shared.status, Status::Error(_)) {
+                    shared.status = Status::Waiting;
+                }
             }
 
             let (config, quit) = {
@@ -120,15 +181,15 @@ impl Worker {
                 (shared.config.clone(), shared.quit)
             };
             let wanted = self.in_match && config.enabled && !quit;
-            if wanted && self.recorder.is_none() && !self.attempted {
-                self.attempted = true;
+            if wanted && self.recorder.is_none() && self.retry.ready(Instant::now()) {
+                self.retry.started(Instant::now());
                 self.start(&config);
             } else if !wanted && let Some(recorder) = self.recorder.take() {
                 self.stop(recorder);
             }
             if !config.enabled {
                 // 手動で切って入れ直したら、同じ試合でも録画を再開できるようにする
-                self.attempted = false;
+                self.retry = Retry::default();
             }
             self.follow_up(&config, quit);
             if quit {
@@ -179,6 +240,32 @@ impl Worker {
         }
     }
 
+    /// ログの置き場所が変わると試合の始まりに気づけないので、待ち続けずに知らせる。
+    fn check_log(&mut self) {
+        let missing = lock(&self.shared).config.enabled
+            && !self.tail.exists()
+            && matches!(win::find_process(TFT_EXE), Ok(Some(_pid)));
+        if !missing {
+            // 知らせたあとでログができたら、試合待ちに戻す
+            if self.log_missing_since.take().is_some() {
+                self.recovered(NO_LOG);
+            }
+            return;
+        }
+        let since = *self.log_missing_since.get_or_insert_with(Instant::now);
+        if since.elapsed() >= LOG_GRACE {
+            self.fail(NO_LOG.into());
+        }
+    }
+
+    /// `problem` で始まる失敗を表示していたら、試合待ちに戻す。
+    fn recovered(&self, problem: &str) {
+        let mut shared = lock(&self.shared);
+        if matches!(&shared.status, Status::Error(e) if e.starts_with(problem)) {
+            shared.status = Status::Waiting;
+        }
+    }
+
     fn check_environment(&mut self) {
         // クライアントが落ちると終了の行が残らないので、プロセスの有無でも試合終了とみなす
         match win::find_process(TFT_EXE) {
@@ -216,6 +303,7 @@ impl Worker {
                 ));
                 self.recorder = Some(recorder);
                 self.recording_dir = config.output_dir.clone();
+                self.last_error = None;
                 lock(&self.shared).status = Status::Recording;
             }
             Err(e) => self.fail(e),
@@ -229,18 +317,32 @@ impl Worker {
                     .write(&format!("録画終了 {}", describe(&summary)));
                 self.analyses.enqueue(summary.path.clone());
                 self.open_player_next = true;
-                lock(&self.shared).status = Status::Waiting;
+                match summary.failure {
+                    Some(e) => self.fail(format!("録画が途中で止まりました: {e}")),
+                    None => lock(&self.shared).status = Status::Waiting,
+                }
             }
             Err(e) => self.fail(e),
         }
     }
 
-    fn fail(&self, message: String) {
-        let status = Status::Error(message.clone());
-        let mut shared = lock(&self.shared);
-        if shared.status != status {
+    fn fail(&mut self, message: String) {
+        if self.last_error.as_ref() != Some(&message) {
             self.logger.write(&format!("エラー: {message}"));
-            shared.status = status;
+            self.last_error = Some(message.clone());
+        }
+        // 録画そのものは続いているので、「録画中」の表示は変えない
+        if self.recorder.is_some() {
+            return;
+        }
+        let mut shared = lock(&self.shared);
+        shared.status = Status::Error(message.clone());
+        if !self.notified {
+            self.notified = true;
+            shared.notices.push(Warning {
+                title: "TFT を録画できません",
+                message,
+            });
         }
     }
 }
@@ -279,7 +381,7 @@ fn icon(status: &Status) -> Result<Icon, String> {
 }
 
 /// トレイのアイコンから Windows の通知を出す。アイコンを隠している間は出せない。
-fn notify(tray: &TrayIcon, message: &str) -> Result<(), String> {
+fn notify(tray: &TrayIcon, title: &str, message: &str) -> Result<(), String> {
     fn fill(to: &mut [u16], text: &str) {
         // 末尾の 0 を残し、長い文は切る
         let room = to.len() - 1;
@@ -294,7 +396,7 @@ fn notify(tray: &TrayIcon, message: &str) -> Result<(), String> {
         dwInfoFlags: NIIF_WARNING,
         ..Default::default()
     };
-    fill(&mut data.szInfoTitle, "TFT を録画できません");
+    fill(&mut data.szInfoTitle, title);
     fill(&mut data.szInfo, message);
     let shown = TRAY_UIDS.into_iter().any(|id| {
         data.uID = id;
@@ -365,6 +467,7 @@ fn run(app_dir: &Path, logger: &Logger) -> Result<(), String> {
     let tray_visible = config.tray_icon;
     let shared = Arc::new(Mutex::new(Shared {
         config,
+        notices: Vec::new(),
         status: Status::Waiting,
         quit: false,
     }));
@@ -374,10 +477,17 @@ fn run(app_dir: &Path, logger: &Logger) -> Result<(), String> {
         .build()
         .map_err(|e| format!("トレイに表示できません: {e}"))?;
     let mut shown = Status::Waiting;
-    show_status(&tray, &shown)?;
-    if !tray_visible {
-        tray.set_visible(false)
-            .map_err(|e| format!("トレイ表示を更新できません: {e}"))?;
+    // サインイン直後はタスクバーの準備ができておらず、失敗することがある。録画は始めて、表示はあとでやり直す
+    let mut outdated = false;
+    let prepared = match tray_visible {
+        true => show_status(&tray, &shown),
+        false => tray
+            .set_visible(false)
+            .map_err(|e| format!("トレイ表示を更新できません: {e}")),
+    };
+    if let Err(e) = prepared {
+        logger.write(&format!("エラー: {e}"));
+        outdated = true;
     }
 
     let worker = Worker {
@@ -385,7 +495,10 @@ fn run(app_dir: &Path, logger: &Logger) -> Result<(), String> {
         logger: Logger(logger.0.clone()),
         tail: LogTail::new(log_path),
         in_match: false,
-        attempted: false,
+        log_missing_since: None,
+        retry: Retry::default(),
+        last_error: None,
+        notified: false,
         recorder: None,
         recording_dir: PathBuf::new(),
         game_open: false,
@@ -396,6 +509,9 @@ fn run(app_dir: &Path, logger: &Logger) -> Result<(), String> {
         converter: Converter::new(convert::find_ffmpeg().map(Tool::ffmpeg)),
     };
     std::thread::spawn(move || worker.run());
+    if let Err(e) = session_end::watch(Arc::clone(&shared)) {
+        logger.write(&format!("エラー: {e}"));
+    }
 
     unsafe { SetTimer(None, 0, 500, None) };
     let mut stamp = modified(&config_path);
@@ -469,27 +585,34 @@ fn run(app_dir: &Path, logger: &Logger) -> Result<(), String> {
                     Err(e) => logger.write(&format!("エラー: 前の設定のまま続けます: {e}")),
                 }
             }
-            let (status, config) = {
-                let shared = lock(&shared);
-                (shared.status.clone(), shared.config.clone())
+            let (status, config, notices) = {
+                let mut shared = lock(&shared);
+                let notices = std::mem::take(&mut shared.notices);
+                (shared.status.clone(), shared.config.clone(), notices)
             };
             if status == Status::Exited {
                 unsafe { PostQuitMessage(0) };
-            } else if status != shown {
+            } else if status != shown || outdated {
                 resident.set_recording(status == Status::Recording);
                 // アイコンを隠している間は、更新も通知もできない（どちらも失敗が返る）
-                if config.tray_icon {
-                    let mut result = show_status(&tray, &status);
-                    if let Status::Error(e) = &status
-                        && config.notify_errors
-                    {
-                        result = result.and_then(|()| notify(&tray, e));
-                    }
-                    if let Err(e) = result {
+                let result = match config.tray_icon {
+                    true => show_status(&tray, &status),
+                    false => Ok(()),
+                };
+                if let Err(e) = &result
+                    && !outdated
+                {
+                    logger.write(&format!("エラー: {e}"));
+                }
+                outdated = result.is_err();
+                shown = status;
+            }
+            if config.tray_icon && config.notify_errors {
+                for notice in notices {
+                    if let Err(e) = notify(&tray, notice.title, &notice.message) {
                         logger.write(&format!("エラー: {e}"));
                     }
                 }
-                shown = status;
             }
         }
     }
@@ -512,6 +635,9 @@ fn test_recording(app_dir: &Path, exe_name: &str, seconds: u64) -> Result<String
     std::thread::sleep(Duration::from_secs(seconds));
     let stopping = Instant::now();
     let summary = recorder.stop()?;
+    if let Some(e) = summary.failure {
+        return Err(e);
+    }
     Ok(format!(
         "試験録画 {} 準備 {boot:.1} 秒, 停止 {:.1} 秒",
         describe(&summary),
@@ -565,5 +691,26 @@ fn main() {
             show_error(&format!("録画アプリを始められません。\n\n{e}"));
         }
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_recording_is_retried_with_growing_waits() {
+        let mut retry = Retry::default();
+        let mut now = Instant::now();
+        let mut waits = Vec::new();
+        for _ in 0..5 {
+            assert!(retry.ready(now));
+            retry.started(now);
+            let next = retry.at.unwrap();
+            assert!(!retry.ready(next - Duration::from_millis(1)));
+            waits.push((next - now).as_secs());
+            now = next;
+        }
+        assert_eq!(waits, [15, 30, 60, 120, 120]);
     }
 }

@@ -8,6 +8,9 @@ pub const CHANNELS: usize = 2;
 /// これ以下のずれは録音時刻の揺れとみなし、つなぎ目の雑音を避けるために詰めて並べる
 const JITTER_FRAMES: i64 = RATE * 30 / 1000;
 
+/// これ以上の空白は、PC のスリープなどで時計だけが進んだもの。無音で埋めずに捨てる
+pub const MAX_GAP_SECONDS: i64 = 60;
+
 #[derive(Default)]
 pub struct Timeline {
     /// `samples` の先頭にあたる時刻（サンプル数）
@@ -20,6 +23,9 @@ impl Timeline {
     pub fn push(&mut self, position: i64, data: &[i16]) {
         let end = self.base + (self.samples.len() / CHANNELS) as i64;
         let gap = position - end;
+        if gap > MAX_GAP_SECONDS * RATE {
+            return;
+        }
         let mut skip = 0;
         if gap > JITTER_FRAMES {
             let padded = self.samples.len() + gap as usize * CHANNELS;
@@ -94,5 +100,18 @@ mod tests {
         a.mix_into(&mut mix, 100);
         b.mix_into(&mut mix, 100);
         assert_eq!(to_pcm(&mix), [i16::MAX, 50]);
+    }
+
+    #[test]
+    fn a_gap_made_by_sleep_is_not_filled() {
+        let mut timeline = Timeline::default();
+        timeline.push(0, &[1, 1]);
+        timeline.push(8 * 3600 * RATE, &[2, 2]);
+        assert_eq!(timeline.samples.len(), 2);
+        timeline.push(MAX_GAP_SECONDS * RATE, &[3, 3]);
+        assert_eq!(
+            timeline.samples.len(),
+            (MAX_GAP_SECONDS * RATE + 1) as usize * CHANNELS
+        );
     }
 }

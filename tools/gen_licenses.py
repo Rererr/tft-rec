@@ -53,7 +53,8 @@ def main() -> None:
         groups.setdefault(read(ROOT / path), []).append(label)
     rule = "=" * 80
     out = ["Third-party licenses", "",
-           "The Rust standard library is also linked: https://www.rust-lang.org/policies/licenses"]
+           "The Rust standard library is also linked: see RUST-LIBRARY-LICENSES.html in the release zip",
+           "or https://www.rust-lang.org/policies/licenses"]
     for text, labels in groups.items():
         out += ["", rule, *labels, rule, "", text]
     (ROOT / "THIRD-PARTY-LICENSES.txt").write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")

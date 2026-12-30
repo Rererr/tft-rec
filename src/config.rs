@@ -54,12 +54,27 @@ pub struct Config {
 /// プレイヤーで選べる再生速度。
 pub const SPEEDS: [f64; 9] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0];
 
+/// 「ビデオ」の実際の場所。別のドライブへ移されていることがある。
+/// OneDrive の中なら使わない。1 時間で数 GB の録画が、自動でアップロードされてしまう。
+fn videos_folder() -> Option<PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_Videos, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+    unsafe {
+        let text = SHGetKnownFolderPath(&FOLDERID_Videos, KF_FLAG_DEFAULT, None).ok()?;
+        let path = text.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(text.0.cast()));
+        path.filter(|p| std::env::var_os("OneDrive").is_none_or(|root| !p.starts_with(root)))
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
-        let videos = std::env::var_os("USERPROFILE")
-            .map(PathBuf::from)
-            .unwrap_or_default()
-            .join("Videos");
+        let videos = videos_folder().unwrap_or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .map(PathBuf::from)
+                .unwrap_or_default()
+                .join("Videos")
+        });
         Self {
             enabled: true,
             microphone: false,
@@ -90,9 +105,12 @@ impl Default for Config {
 impl Config {
     pub fn load(path: &Path) -> Result<Self, String> {
         match std::fs::read_to_string(path) {
-            Ok(text) => {
-                toml::from_str(&text).map_err(|e| format!("{} を読めません: {e}", path.display()))
-            }
+            Ok(text) => toml::from_str(&text).map_err(|e| {
+                format!(
+                    "{} を読めません。このファイルを消すと、初期設定に戻ります。\n{e}",
+                    path.display()
+                )
+            }),
             Err(e) if e.kind() == ErrorKind::NotFound => {
                 let config = Self::default();
                 config.save(path)?;

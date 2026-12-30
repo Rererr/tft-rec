@@ -8,12 +8,15 @@ use std::path::{Path, PathBuf};
 use tft_recorder::convert;
 use tft_recorder::marks::{self, Loaded, marks_path, thumb_path};
 use windows::Win32::Foundation::HWND;
+use windows::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
 };
+use windows::Win32::System::WindowsProgramming::DRIVE_FIXED;
 use windows::Win32::UI::Shell::{
-    FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, FOFX_RECYCLEONDELETE,
-    FileOperation, IFileOperation, IShellItem, SHCreateItemFromParsingName,
+    COPYENGINE_E_USER_CANCELLED, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
+    FOF_WANTNUKEWARNING, FOFX_RECYCLEONDELETE, FileOperation, IFileOperation, IShellItem,
+    SHCreateItemFromParsingName,
 };
 use windows::core::HSTRING;
 
@@ -69,6 +72,18 @@ impl Order {
     }
 }
 
+/// ごみ箱を使える場所か。共有フォルダーや USB メモリーでは、確認も出ずに完全に消えることがある。
+fn has_recycle_bin(dir: &Path) -> bool {
+    let full = match dir.canonicalize() {
+        // リンクの先が別のドライブや共有フォルダーのことがある
+        Ok(full) => full,
+        Err(_) => return false,
+    };
+    let mut root = std::path::PathBuf::new();
+    root.extend(full.components().take(2));
+    unsafe { GetDriveTypeW(&HSTRING::from(root.as_path())) == DRIVE_FIXED }
+}
+
 /// 専用のスレッドから呼ぶこと（COM を初期化する）。
 fn recycle(owner: isize, files: &[PathBuf]) -> Result<(), String> {
     let run = || -> windows::core::Result<()> {
@@ -77,7 +92,7 @@ fn recycle(owner: isize, files: &[PathBuf]) -> Result<(), String> {
             let operation: IFileOperation =
                 CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER)?;
             operation.SetOwnerWindow(HWND(owner as *mut _))?;
-            // 確認は画面で済ませている。ごみ箱に入らず完全に消えるときだけ、Windows に確認させる
+            // 確認は画面で済ませている。大きすぎるなどでごみ箱に入らず、完全に消えるときだけ、Windows に確認させる
             operation.SetOperationFlags(
                 FOF_NOCONFIRMATION
                     | FOF_NOERRORUI
@@ -93,7 +108,10 @@ fn recycle(owner: isize, files: &[PathBuf]) -> Result<(), String> {
             operation.PerformOperations()
         }
     };
-    run().map_err(|e| format!("ごみ箱へ移せません: {e}"))
+    run().map_err(|e| match e.code() {
+        COPYENGINE_E_USER_CANCELLED => "ごみ箱に入らないため、消しませんでした".into(),
+        _ => format!("ごみ箱へ移せません: {e}"),
+    })
 }
 
 /// 頼まれたものをごみ箱へ移し、移せた名前と、移せなかった名前・理由を返す。
@@ -110,8 +128,25 @@ pub fn delete(owner: isize, dir: &Path, body: &[u8]) -> Result<Value, String> {
     }
     let mut deleted = Vec::new();
     if !found.is_empty() {
-        let files: Vec<PathBuf> = found.iter().flat_map(|(_, f)| f.clone()).collect();
-        let result = recycle(owner, &files);
+        let videos: Vec<PathBuf> = found.iter().map(|(_, f)| f[0].clone()).collect();
+        let result = match has_recycle_bin(dir) {
+            true => recycle(owner, &videos),
+            false => {
+                Err("この保存先にはごみ箱がありません。エクスプローラーで消してください".into())
+            }
+        };
+        // 動画が残ったときに、解析の結果だけを失わないよう、消えたものの分だけあとから移す
+        let others: Vec<PathBuf> = found
+            .iter()
+            .filter(|(_, files)| !files[0].exists())
+            .flat_map(|(_, files)| files[1..].iter().cloned())
+            .collect();
+        if !others.is_empty()
+            && let Err(e) = recycle(owner, &others)
+        {
+            // 動画が無ければ一覧には出ないので、残っても害はない
+            eprintln!("{e}");
+        }
         // まとめて頼んでも一部だけ失敗することがあるので、動画が無くなったかで 1 本ずつ決める
         for (name, files) in found {
             if !files[0].exists() {
@@ -123,7 +158,7 @@ pub fn delete(owner: isize, dir: &Path, body: &[u8]) -> Result<Value, String> {
                 continue;
             }
             let reason = match &result {
-                Ok(()) => "ごみ箱へ移せませんでした".to_owned(),
+                Ok(()) => "ごみ箱へ移しませんでした".to_owned(),
                 Err(e) => e.clone(),
             };
             failed.push(json!({ "name": name, "reason": reason }));
@@ -135,6 +170,9 @@ pub fn delete(owner: isize, dir: &Path, body: &[u8]) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_CLOSE};
+    use windows::core::w;
 
     fn folder(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("tft-trash-{tag}-{}", std::process::id()));
@@ -204,5 +242,52 @@ mod tests {
         drop(used);
         println!("dir: {}", dir.display());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_a_local_disk_has_a_recycle_bin() {
+        assert!(has_recycle_bin(&std::env::temp_dir()));
+        assert!(!has_recycle_bin(Path::new(r"\\no-such-host\share\TFT")));
+    }
+
+    /// 中身の無い巨大なファイル（ディスクは使わない）で、ごみ箱の上限を超えたときを確かめる。
+    #[test]
+    #[ignore = "この PC のごみ箱を使う"]
+    fn a_file_too_big_for_the_recycle_bin_is_kept_when_refused() {
+        let dir = folder("huge");
+        let name = "TFT 2026-12-29 07-11-18.mp4";
+        let video = dir.join(name);
+        std::fs::write(&video, b"x").unwrap();
+        std::fs::write(marks_path(&video), b"{").unwrap();
+        let sparse = std::process::Command::new("fsutil")
+            .args(["sparse", "setflag"])
+            .arg(&video)
+            .output()
+            .unwrap();
+        assert!(sparse.status.success());
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&video)
+            .unwrap();
+        file.set_len(8 << 40).unwrap();
+        drop(file);
+        let body = json!({ "kind": "recordings", "names": [name] }).to_string();
+        // Windows の確認が出たら、消さずに閉じる
+        let asked = std::thread::spawn(|| {
+            for _ in 0..100 {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                if let Ok(window) = unsafe { FindWindowW(None, w!("ファイルの削除")) } {
+                    let _ = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+                    return true;
+                }
+            }
+            false
+        });
+        let result = delete(0, &dir, body.as_bytes()).unwrap();
+        println!("{result}");
+        let kept = video.exists() && marks_path(&video).exists();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(asked.join().unwrap() && kept);
+        assert_eq!(result["failed"][0]["name"], name);
     }
 }

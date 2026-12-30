@@ -2,7 +2,7 @@
 //! 映像は GPU 上に置いたまま、縮小・色変換とエンコードまで済ませる。
 
 use crate::audio::{AudioCapture, Source};
-use crate::timeline::{CHANNELS, RATE, to_pcm};
+use crate::timeline::{CHANNELS, MAX_GAP_SECONDS, RATE, to_pcm};
 use crate::win;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -47,30 +47,67 @@ pub struct Summary {
     pub dropped: u64,
     /// 直前に書いたコマと同じか古い時刻で届き、書かずに除いた枚数
     pub stale: u64,
+    /// 途中で止まった理由。そこまでの録画は再生できる
+    pub failure: Option<String>,
+}
+
+/// 録画は続いているが、知らせておくこと
+pub struct Warning {
+    pub title: &'static str,
+    pub message: String,
+}
+
+/// 録っている音の 1 つ
+struct Track {
+    capture: AudioCapture,
+    percent: i32,
+    /// 録れなくなったときの通知の題
+    lost: &'static str,
+}
+
+fn lost(title: &'static str, reason: &str) -> Warning {
+    Warning {
+        title,
+        message: format!("録画は続けています。{reason}"),
+    }
 }
 
 pub struct Recorder {
     stop: Arc<AtomicBool>,
     thread: JoinHandle<Result<Summary, String>>,
+    warnings: mpsc::Receiver<Warning>,
 }
 
 impl Recorder {
     pub fn start(config: &Config, pid: u32) -> Result<Self, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let (ready_tx, ready_rx) = mpsc::channel();
+        let (warn, warnings) = mpsc::channel();
         let thread = std::thread::spawn({
             let (config, stop) = (config.clone(), Arc::clone(&stop));
             move || {
                 let path = config.output_dir.join(file_name());
-                let mut session = Session::open(&config, pid, &path).inspect_err(|_| {
+                let mut session = Session::open(&config, pid, &path, warn).inspect_err(|_| {
                     // 開始できなかったときの空ファイルを残さない。作成前の失敗なら存在しない
                     let _ = std::fs::remove_file(&path);
                 })?;
                 let _ = ready_tx.send(());
                 let result = session.run(&stop);
                 // 途中で失敗しても、そこまでの映像を再生できる形で残す
+                let empty = session.frames == 0;
                 let summary = session.finish();
-                result.and(summary)
+                if empty {
+                    // 再生できないファイルを、やり直すたびに増やさない
+                    let _ = std::fs::remove_file(&path);
+                }
+                match (result, summary) {
+                    (Err(failure), Ok(summary)) => Ok(Summary {
+                        failure: Some(failure),
+                        ..summary
+                    }),
+                    (Err(e), Err(_)) => Err(e),
+                    (Ok(()), summary) => summary,
+                }
             }
         });
         if ready_rx.recv().is_err() {
@@ -79,10 +116,19 @@ impl Recorder {
                 _ => "録画スレッドが異常終了しました".into(),
             });
         }
-        Ok(Self { stop, thread })
+        Ok(Self {
+            stop,
+            thread,
+            warnings,
+        })
     }
 
-    /// 録画スレッドが自分から止まったか（＝失敗）
+    /// 録画は続いているが、知らせておくこと。同じことは 1 回だけ返す
+    pub fn warning(&self) -> Option<Warning> {
+        self.warnings.try_recv().ok()
+    }
+
+    /// 録画スレッドが自分から止まったか（失敗か、PC のスリープ）
     pub fn finished(&self) -> bool {
         self.thread.is_finished()
     }
@@ -111,10 +157,8 @@ struct Session {
     path: PathBuf,
     // 以下は宣言順に破棄される。キャプチャを止めてから他を片付ける
     capture: Capture,
-    game: AudioCapture,
-    microphone: Option<AudioCapture>,
-    /// マイクの音量（%）
-    mic_volume: i32,
+    tracks: Vec<Track>,
+    warn: mpsc::Sender<Warning>,
     converter: Converter,
     writer: Writer,
     period: i64,
@@ -128,7 +172,12 @@ struct Session {
 }
 
 impl Session {
-    fn open(config: &Config, pid: u32, path: &Path) -> Result<Self, String> {
+    fn open(
+        config: &Config,
+        pid: u32,
+        path: &Path,
+        warn: mpsc::Sender<Warning>,
+    ) -> Result<Self, String> {
         unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok() }
             .context("COM を初期化できません")?;
         unsafe { MFStartup(MF_VERSION, MFSTARTUP_LITE) }
@@ -139,7 +188,9 @@ impl Session {
         let width = (area.right - area.left) as u32 & !1;
         let height = (area.bottom - area.top) as u32 & !1;
         if width < 128 || height < 128 {
-            return Err(format!("ウィンドウが小さすぎます ({width}x{height})"));
+            return Err(format!(
+                "ウィンドウが小さすぎます ({width}x{height})。最小化しているときは、元に戻すと録画を始めます"
+            ));
         }
         let (width, height) = limit_height(width, height, config.max_height);
         let device = create_device().context("GPU を初期化できません")?;
@@ -147,11 +198,28 @@ impl Session {
         let converter = Converter::new(&device, &writer.manager, width, height, config.fps)
             .context("映像の変換を準備できません")?;
         let epoch = win::now_100ns();
-        let game = AudioCapture::start(Source::Process(pid), epoch)?;
-        let microphone = config
-            .microphone
-            .then(|| AudioCapture::start(Source::Microphone(config.mic_device.clone()), epoch))
-            .transpose()?;
+        let mut sources = vec![(Source::Process(pid), 100, "ゲームの音は入りません")];
+        if config.microphone {
+            sources.push((
+                Source::Microphone(config.mic_device.clone()),
+                config.mic_volume as i32,
+                "マイクの音は入りません",
+            ));
+        }
+        // 音を録れなくても、映像は残す
+        let mut tracks = Vec::new();
+        for (source, percent, title) in sources {
+            match AudioCapture::start(source, epoch) {
+                Ok(capture) => tracks.push(Track {
+                    capture,
+                    percent,
+                    lost: title,
+                }),
+                Err(e) => {
+                    let _ = warn.send(lost(title, &e));
+                }
+            }
+        }
         let capture = Capture::new(&device, window, config.capture_cursor)
             .context("画面のキャプチャを開始できません")?;
         Ok(Self {
@@ -159,9 +227,8 @@ impl Session {
             epoch,
             path: path.to_owned(),
             capture,
-            game,
-            microphone,
-            mic_volume: config.mic_volume as i32,
+            tracks,
+            warn,
             converter,
             writer,
             period: SECOND / i64::from(config.fps),
@@ -177,18 +244,35 @@ impl Session {
     fn run(&mut self, stop: &AtomicBool) -> Result<(), String> {
         while !stop.load(Ordering::Relaxed) {
             unsafe { WaitForSingleObject(self.capture.arrived, 50) };
+            let now = win::now_100ns() - self.epoch;
+            if self.slept(now) {
+                return Ok(());
+            }
             if let Some(frame) = self.capture.latest() {
                 self.write_frame(&frame).context("映像を書き込めません")?;
             }
-            self.write_audio(win::now_100ns() - self.epoch - AUDIO_DELAY, AUDIO_CHUNK)?;
-            let failed = std::iter::once(&mut self.game)
-                .chain(&mut self.microphone)
-                .find_map(AudioCapture::failure);
-            if let Some(e) = failed {
-                return Err(format!("録音が途中で止まりました: {e}"));
-            }
+            self.write_audio(now - AUDIO_DELAY, AUDIO_CHUNK)?;
+            // 途中でマイクを抜かれても、映像と残りの音は録り続ける
+            let warn = &self.warn;
+            self.tracks.retain_mut(|track| {
+                let failure = track.capture.failure();
+                if let Some(e) = &failure {
+                    let _ = warn.send(lost(track.lost, e));
+                }
+                failure.is_none()
+            });
         }
         Ok(())
+    }
+
+    /// 書き終えた音の終わりの時刻。
+    fn written(&self) -> i64 {
+        self.audio_written * SECOND / RATE
+    }
+
+    /// 音は休まず書いているので、長く空いたのは PC がスリープしていたとき。録画はそこで終える。
+    fn slept(&self, now: i64) -> bool {
+        now - self.written() > MAX_GAP_SECONDS * SECOND
     }
 
     fn write_frame(&mut self, frame: &Direct3D11CaptureFrame) -> windows::core::Result<()> {
@@ -244,13 +328,13 @@ impl Session {
             return Ok(());
         }
         let mut mix = vec![0; frames as usize * CHANNELS];
-        let microphone = self.microphone.iter().map(|m| (m, self.mic_volume));
-        for (source, percent) in std::iter::once((&self.game, 100)).chain(microphone) {
-            source
+        for track in &self.tracks {
+            track
+                .capture
                 .timeline
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .mix_into(&mut mix, percent);
+                .mix_into(&mut mix, track.percent);
         }
         self.writer
             .write_audio(&to_pcm(&mix), self.audio_written)
@@ -260,7 +344,11 @@ impl Session {
     }
 
     fn finish(mut self) -> Result<Summary, String> {
-        let end = win::now_100ns() - self.epoch;
+        let now = win::now_100ns() - self.epoch;
+        let end = match self.slept(now) {
+            true => self.written(),
+            false => now,
+        };
         // 最後の音が届くのを待ってから締める
         std::thread::sleep(std::time::Duration::from_nanos(AUDIO_DELAY as u64 * 100));
         let audio = self.write_audio(end, 0);
@@ -278,6 +366,7 @@ impl Session {
             frames: self.frames,
             dropped: self.dropped,
             stale: self.stale,
+            failure: None,
         })
     }
 }

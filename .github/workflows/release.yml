@@ -39,9 +39,9 @@ jobs:
           name="tft-rec-$version"
           mkdir "$name"
           cp target/release/tft-recorder.exe target/release/tft-player.exe LICENSE THIRD-PARTY-LICENSES.txt "$name/"
-          cp docs/README-dist.txt "$name/はじめに.txt"
+          sed 's/$/\r/' docs/README-dist.txt > "$name/はじめに.txt"
           cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$name/RUST-LIBRARY-LICENSES.html"
-          7z a "$name.zip" "$name"
+          7z a -mcu=on "$name.zip" "$name"
           sha256sum "$name.zip" | tee "$name.zip.sha256"
           echo "NAME=$name" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v7

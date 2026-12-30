@@ -39,6 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SM_CXICON, SM_CXSMICON, SW_RESTORE, SYSTEM_METRICS_INDEX, SetForegroundWindow, ShowWindow,
 };
 use windows::core::{HSTRING, w};
+use wry::WebViewBuilderExtWindows;
 use wry::{WebContext, WebViewBuilder};
 
 const TITLE: &str = "TFT 録画";
@@ -268,6 +269,9 @@ fn run_gui(app_dir: &Path, show_settings: bool) -> Result<(), String> {
                 fail_dialog(&e);
             }
         })
+        // 再読み込みされると、開いている録画や未保存の設定が失われる
+        .with_browser_accelerator_keys(false)
+        .with_default_context_menus(false)
         .with_navigation_handler(|url| url.starts_with(HOST))
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
         .with_url(if show_settings {
@@ -309,6 +313,11 @@ fn run_gui(app_dir: &Path, show_settings: bool) -> Result<(), String> {
 
 /// `--analyze <mp4>`。結果は標準出力にも出す。失敗の目印が書かれたときも終了コードは 1。
 fn run_analyze(path: &Path) -> Result<(), String> {
+    // 順番を待つ間に消された録画。解析すると、失敗の目印だけが残ってしまう
+    if !path.exists() {
+        println!("{} は消されています", path.display());
+        return Ok(());
+    }
     // この解析は急がない。録画や他のアプリを邪魔しないよう、最低の優先度で動かす
     let _ = unsafe { SetPriorityClass(GetCurrentProcess(), IDLE_PRIORITY_CLASS) };
     let env = Environment::from_system()?;

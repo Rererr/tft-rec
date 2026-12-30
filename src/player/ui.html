@@ -160,7 +160,7 @@
   #watch .top { grid-column:1 / 3; display:flex; align-items:center; gap:var(--s3); padding:var(--s2) var(--s4); background:var(--surface); border-bottom:var(--px) solid var(--line); box-shadow:0 calc(var(--px) * 2) 0 var(--shadow); position:relative; z-index:2; }
   #reveal { margin-left:auto; }
   #stage { display:flex; flex-direction:column; min-height:0; padding:var(--s2) var(--s4) var(--s3); gap:var(--s3); }
-  #videoWrap { flex:1 1 auto; min-height:0; background:var(--ink); box-shadow:0 0 0 var(--px) var(--line), 0 calc(var(--px) * 2) 0 var(--px) var(--shadow); display:flex; }
+  #videoWrap { position:relative; flex:1 1 auto; min-height:0; background:var(--ink); box-shadow:0 0 0 var(--px) var(--line), 0 calc(var(--px) * 2) 0 var(--px) var(--shadow); display:flex; }
   video { width:100%; height:100%; object-fit:contain; background:var(--ink); }
   #controls { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2) var(--s4); flex:0 0 auto; }
   #controls .grp { display:flex; align-items:center; gap:var(--s2); }
@@ -218,6 +218,8 @@
   #banner .btn { margin-top:var(--s3); }
   .gauge { height:calc(var(--px) * 8); margin-top:var(--s3); background:var(--prep); box-shadow:0 0 0 var(--px) var(--ink), 0 0 0 calc(var(--px) * 2) var(--line); }
   .gauge div { height:100%; width:0; background:repeating-linear-gradient(90deg, var(--ok) 0 calc(var(--px) * 6), transparent calc(var(--px) * 6) calc(var(--px) * 8)); }
+  #playError { position:absolute; inset:0; display:grid; place-content:center; padding:var(--s4); text-align:center; color:var(--text); }
+  #playError.hidden { display:none; }
   #toast { position:fixed; left:50%; top:var(--s4); transform:translateX(-50%); padding:var(--s2) var(--s4); pointer-events:none; opacity:0; transition:opacity var(--dur) steps(2,end); z-index:5; --fill:var(--ink); --edge:var(--ok-d); }
   #toast.on { opacity:1; }
   .note.pad { margin-top:var(--s3); }
@@ -309,7 +311,7 @@
     <button class="btn frame danger" type="button" id="pickDelete"><i data-icon="trash"></i>削除</button>
   </div>
   <div id="grid"></div>
-  <div id="empty" class="hidden"><i data-icon="cart" data-mode="deco"></i><div class="lead">録画がまだありません</div><div>TFT の試合が終わると、ここに並びます。</div></div>
+  <div id="empty" class="hidden"><i data-icon="cart" data-mode="deco"></i><div class="lead" id="emptyLead"></div><div id="emptyNote"></div></div>
   <div id="noClips" class="hidden"><i data-icon="clip" data-mode="op"></i><div class="lead">クリップがまだありません</div><div>録画を開いて「クリップ」を押すと、好きな場面だけを切り出せます。</div></div>
 </section>
 
@@ -340,7 +342,7 @@
     <button class="btn frame" id="reveal"><i data-icon="folder"></i>フォルダーで表示</button>
   </div>
   <div id="stage">
-    <div id="videoWrap"><video id="v" preload="metadata"></video></div>
+    <div id="videoWrap"><video id="v" preload="metadata"></video><div id="playError" class="hidden" role="alert"></div></div>
     <div id="controls">
       <div class="grp">
         <button class="btn frame icon" id="bPrev" aria-label="1コマ戻す" title="1コマ戻す（,）"><i data-icon="stepb"></i></button>
@@ -417,7 +419,7 @@ const fmt = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 36
   return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0"); };
 const gb = (b) => b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : (b / 1e6).toFixed(0) + " MB";
 let toastTimer = 0;
-function toast(text) { const t = $("toast"); t.textContent = text; t.classList.add("on"); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("on"), 1200); }
+function toast(text) { const t = $("toast"); t.textContent = text; t.classList.add("on"); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("on"), Math.max(1200, text.length * 120)); }
 
 /* ---------- アイコンの格子（tools/gen_icons.py が ICONS-BEGIN から ICONS-END の間を書き換える。直接は編集しない）---------- */
 /* ICONS-BEGIN */
@@ -1267,8 +1269,12 @@ let entries = [];
 let lastJobsKey = "";
 
 /* ---------- 一覧 ---------- */
+let listError = "";
 async function loadList() {
-  const [data, found] = await Promise.all([api("/api/list"), api("/api/clips")]).catch((e) => { toast(e.message); throw e; });
+  let data, found;
+  // 保存先のドライブが外れているときなど。理由を一覧に残し、設定からは変えられるようにする
+  try { [data, found] = await Promise.all([api("/api/list"), api("/api/clips")]); listError = ""; }
+  catch (e) { listError = e.message; data = { entries: [], folder: "" }; found = []; }
   entries = data.entries; clips = found;
   $("folderInfo").textContent = data.folder;
   $("folderInfo").title = data.folder;
@@ -1307,6 +1313,8 @@ function renderList() {
   const grid = $("grid"); grid.replaceChildren();
   const showClips = tab === "clips";
   $("empty").classList.toggle("hidden", showClips || entries.length > 0);
+  $("emptyLead").textContent = listError ? "録画の保存先を開けません" : "録画がまだありません";
+  $("emptyNote").textContent = listError || "TFT の試合が終わると、ここに並びます。";
   $("noClips").classList.toggle("hidden", !showClips || clips.length > 0);
   $("analyzeAll").classList.toggle("hidden", showClips); $("openFolder").classList.toggle("hidden", showClips && !clips.length);
   renderPicked();
@@ -1389,7 +1397,7 @@ function askDelete(items) {
   $("askTitle").textContent = "この" + what + " " + items.length + " 本（" + gb(items.reduce((sum, x) => sum + x.size, 0)) + "）をごみ箱に移しますか？";
   $("askList").replaceChildren(...items.map((x) => el("li", "", itemTitle(x))));
   const kept = tab === "clips" ? 0 : items.filter((x) => x.conversion.skip).length;
-  $("askNote").textContent = (kept ? "「変換しない」にした録画が " + kept + " 本あります。" : "") + "ごみ箱を空にするまでは戻せます。ディスクの空きは、ごみ箱を空にすると増えます。";
+  $("askNote").textContent = (kept ? "「変換しない」にした録画が " + kept + " 本あります。" : "") + "ごみ箱を空にするまでは戻せます（ごみ箱がいっぱいになると、古いものから消えます）。ディスクの空きは、ごみ箱を空にすると増えます。";
   $("askYes").disabled = false; $("ask").showModal(); $("askNo").focus();
 }
 async function deleteAsked() {
@@ -1652,8 +1660,10 @@ v.addEventListener("seeked", updatePosition);
 v.addEventListener("loadedmetadata", () => { if (!marks) renderTimeline(); updatePosition(); });
 v.addEventListener("error", () => {
   const code = v.error ? v.error.code : 0;
-  toast("再生できません（コード " + code + "）。HEVC / AV1 の拡張機能が入っているか確認してください");
+  $("playError").textContent = "再生できません（コード " + code + "）。Microsoft Store の「HEVC ビデオ拡張機能」が入っているか確認してください。AV1 に変換した録画には「AV1 Video Extension」が必要です。";
+  $("playError").classList.remove("hidden");
 });
+v.addEventListener("loadstart", () => $("playError").classList.add("hidden"));
 
 function relative(list, key, dir) {
   const t = v.currentTime;

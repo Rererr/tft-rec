@@ -28,6 +28,10 @@ pub struct Entry {
 
 /// 録画を新しい順に並べる。読めないフォルダーは Err。
 pub fn list(dir: &Path) -> Result<Vec<Entry>, String> {
+    // 保存先は最初の録画で作る。親も無いときは、ドライブが外れているなどの異常として知らせる
+    if !dir.exists() && dir.parent().is_some_and(Path::exists) {
+        return Ok(Vec::new());
+    }
     let read =
         std::fs::read_dir(dir).map_err(|e| format!("{} を読めません: {e}", dir.display()))?;
     let mut entries: Vec<Entry> = read
@@ -93,5 +97,12 @@ mod tests {
         assert!(matches!(entries[0].analysis, Analysis::Broken(_)));
         assert!(matches!(entries[1].analysis, Analysis::Missing));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_folder_not_made_yet_is_empty_but_a_missing_drive_is_an_error() {
+        let base = std::env::temp_dir();
+        assert!(list(&base.join("tft-none")).unwrap().is_empty());
+        assert!(list(&base.join("tft-none/TFT")).is_err());
     }
 }

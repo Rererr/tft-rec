@@ -449,8 +449,17 @@ fn drop_files(path: &Path) -> Vec<u8> {
     bytes
 }
 
-/// クリップのファイルをクリップボードに入れる。チャットなどに Ctrl+V で貼り付けられる。
+/// クリップのファイルをクリップボードに入れる。
 pub fn copy(dir: &Path, name: &str) -> Result<(), String> {
+    let path = folder(dir).join(name);
+    if !is_clip_name(name) || !path.is_file() {
+        return Err("クリップが見つかりません".into());
+    }
+    copy_file(&path)
+}
+
+/// ファイルをクリップボードに入れる。チャットなどに Ctrl+V で貼り付けられる。
+pub fn copy_file(path: &Path) -> Result<(), String> {
     use windows::Win32::Foundation::{GlobalFree, HANDLE};
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
@@ -458,11 +467,7 @@ pub fn copy(dir: &Path, name: &str) -> Result<(), String> {
     use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
     use windows::Win32::System::Ole::CF_HDROP;
 
-    let path = folder(dir).join(name);
-    if !is_clip_name(name) || !path.is_file() {
-        return Err("クリップが見つかりません".into());
-    }
-    let bytes = drop_files(&path);
+    let bytes = drop_files(path);
     let put = || unsafe {
         let memory = GlobalAlloc(GMEM_MOVEABLE, bytes.len())?;
         let target = GlobalLock(memory).cast::<u8>();

@@ -113,8 +113,8 @@
   .thumb img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:block; }
   .card .open:hover .thumb { box-shadow:0 0 0 var(--px) var(--ok-d); }
   .plate { position:absolute; left:var(--s2); bottom:var(--s2); display:flex; align-items:center; gap:var(--s3); padding:var(--s1) var(--s3); --fill:var(--surface2); --edge:var(--mute-d); color:var(--text); }
-  .plate .t3 { position:relative; top:calc(var(--px) * -1); } /* 数字の字形は枠の中心より下寄り。王冠・「位」と中心を揃える */
-  .plate .unit { color:var(--sub); font-size:var(--d-unit); line-height:var(--d1l); }
+  .plate .t3 { position:relative; top:calc(var(--px) * -1); } /* 数字の字形は枠の中心より下寄り。「位」と中心を揃える */
+  .plate .unit { min-width:0; color:var(--sub); font-size:var(--d-unit); line-height:var(--d1l); }
   .plate.first { --edge:var(--aug); }
   .chip { position:absolute; right:var(--s2); bottom:var(--s2); padding:var(--s1) var(--s2); --fill:var(--ink); --edge:var(--line); }
   .card .date { display:flex; align-items:center; justify-content:space-between; gap:var(--s2); padding:0 var(--s1); }
@@ -551,24 +551,6 @@ const ICONS = {
     ".olmmmommdo.",
     ".oddddddddo.",
     "..oooooooo..",
-  ] },
-  crown: { tone: "aug", g16: [
-    "................",
-    "................",
-    "................",
-    "..oo...oo...oo..",
-    ".ollo.ollo.ollo.",
-    ".oldo.oldo.oldo.",
-    "olmmlolmmlolmmlo",
-    "olmmmlmmmmlmmmdo",
-    "olmmmmmmmmmmmmdo",
-    "olmmhmmmhmmmhmdo",
-    "olmmmmmmmmmmmmdo",
-    "oddddddddddddddo",
-    ".oooooooooooooo.",
-    "................",
-    "................",
-    "................",
   ] },
   cart: { tone: "mute", g16: [
     "................",
@@ -1366,7 +1348,6 @@ function renderList() {
     else noThumb();
     if (e.rank) {
       const plate = el("span", "plate frame" + (e.rank === 1 ? " first" : ""));
-      if (e.rank === 1) plate.append(iconEl("crown", "logo"));
       plate.append(el("span", "dot t3", String(e.rank)), el("span", "dot unit", "位"));
       thumb.append(plate);
     }

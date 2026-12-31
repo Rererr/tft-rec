@@ -47,6 +47,8 @@ const NEEDLE: &[u8] = b"Scheduled phase garbage collection";
 const VICTORY_NEEDLE: &[u8] = b"Trigger[Audio.Event.VO.Army.Round.UnitCombatVictory]";
 /// 後ろにセットの番号が付く（セット 19 では `Mode_Tockers19`）
 const TOCKERS_NEEDLE: &[u8] = b"Game: /Mode_Tockers";
+/// 試合サーバーへの接続と、ロビーへの復帰の行
+const BROWSE_NEEDLE: &[u8] = b"LogNet: Browse: ";
 const PHASE_TAG: &str = "Phase[ETFTPhaseType::";
 
 /// フェーズ終了の行。`CombatDeparture` などに完全一致しないものは対象外。
@@ -98,6 +100,14 @@ pub fn scan_victories(log: &[u8], from: f64, to: f64) -> Vec<f64> {
         .filter_map(|line| parse_log_time(&line))
         .filter(|unix| *unix >= from && *unix <= to)
         .collect()
+}
+
+/// `from`〜`to`（UNIX 秒）で最後に、試合への接続かロビーへの復帰があった時刻。
+pub fn last_browse(log: &[u8], from: f64, to: f64) -> Option<f64> {
+    lines_with(log, BROWSE_NEEDLE)
+        .filter_map(|line| parse_log_time(&line))
+        .filter(|unix| *unix >= from && *unix <= to)
+        .last()
 }
 
 /// `from`〜`to`（UNIX 秒）に始まった試合が「トッカーの試練」（1 人用モード）か。
@@ -302,6 +312,30 @@ mod tests {
 [2026.12.28-22.30.00:000][1]TFT: [Client] X: Trigger[Audio.Event.VO.Army.Round.UnitCombatVictory] Actor[A]\n";
         let at = 1_798_495_878.0;
         assert_eq!(scan_victories(log.as_bytes(), at - 5.0, at + 60.0), [at]);
+    }
+
+    #[test]
+    fn phases_after_the_last_browse_leave_out_the_previous_match() {
+        let phase = "TFTPerformanceSubsystem_1: Scheduled phase garbage collection - time since last GC start: [30.0] / Phase[ETFTPhaseType::";
+        let log = format!(
+            "[2026.12.31-15.38.12:341][607]TFT: [Client] {phase}CombatDeparture]\n\
+             [2026.12.31-15.38.14:000][100]LogNet: Browse: /Mode_Bootstrap/Bootstrap?closed\n\
+             [2026.12.31-15.38.42:100][200]LogNet: Browse: 192.0.2.1:7128/Mode_Bootstrap/Bootstrap\n\
+             [2026.12.31-15.39.13:585][720]TFT: [Client] {phase}DraftDeparture]\n"
+        );
+        let log = log.as_bytes();
+        let connected = parse_log_time("[2026.12.31-15.38.42:100][2]x").unwrap();
+        // 接続の直後に始まった録画と、ドラフトラウンドの終わりより後に始まった録画
+        for start in [connected.floor(), connected + 45.0] {
+            let from = last_browse(log, start - 50.0, start + 1.0).unwrap();
+            assert_eq!(from, connected);
+            let kinds: Vec<_> = scan_phases(log, from, start + 100.0)
+                .iter()
+                .map(|p| p.kind)
+                .collect();
+            assert_eq!(kinds, [PhaseKind::Draft]);
+        }
+        assert_eq!(last_browse(log, connected + 1.0, connected + 90.0), None);
     }
 
     #[test]

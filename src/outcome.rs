@@ -46,9 +46,9 @@ struct EogPlayer {
     puuid: String,
     #[serde(rename = "ffaStanding")]
     ffa_standing: u32,
-    /// ダブルアップで組んだ 2 人に共通の番号
+    /// ダブルアップで組んだ 2 人に共通の値。ほかのモードでの形が分からないので、型は決めない
     #[serde(rename = "partnerGroupId")]
-    group: Option<u32>,
+    group: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]

@@ -162,7 +162,8 @@
   #stage { display:flex; flex-direction:column; min-height:0; padding:var(--s2) var(--s4) var(--s3); gap:var(--s3); }
   #videoWrap { position:relative; flex:1 1 auto; min-height:0; background:var(--ink); box-shadow:0 0 0 var(--px) var(--line), 0 calc(var(--px) * 2) 0 var(--px) var(--shadow); display:flex; }
   video { width:100%; height:100%; object-fit:contain; background:var(--ink); }
-  video.dark { filter:url(#tone); }
+  /* 余白まで明るくしないよう、背景は外側の #videoWrap に任せる */
+  video.dark { filter:url(#tone); background:none; }
   #controls { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2) var(--s4); flex:0 0 auto; }
   #controls .grp { display:flex; align-items:center; gap:var(--s2); }
   #controls .spacer { flex:1 1 auto; }

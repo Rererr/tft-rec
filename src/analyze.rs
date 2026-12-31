@@ -7,7 +7,8 @@ use crate::identity::own_puuid;
 use crate::marks::{self, Augment, Loaded, Marks, Outcome, Round, Status};
 use crate::outcome::{Standing, decide, standing_from_eog};
 use crate::phases::{
-    RoundKind, RoundSpan, find_log, is_tockers_trials, reconstruct, scan_phases, scan_victories,
+    RoundKind, RoundSpan, find_log, is_tockers_trials, last_browse, reconstruct, scan_phases,
+    scan_victories,
 };
 use crate::thumb;
 use std::path::{Path, PathBuf};
@@ -117,8 +118,11 @@ fn build(
     if is_tockers_trials(&log, start - LOG_MARGIN, start + seconds) {
         return Ok(unmarked(&reader, video, seconds));
     }
-    // 始まりに余裕を足すと、直前に終わった試合の最後の戦闘を拾う
-    let events = scan_phases(&log, start, start + seconds + LOG_MARGIN);
+    // 録画は接続より少し遅れて始まることがあるので余裕を見るが、接続より前は直前の試合のもの。
+    // 開始時刻は秒未満を切り捨てた値なので、接続がその 1 秒以内に続くこともある
+    let earliest = start - LOG_MARGIN;
+    let from = last_browse(&log, earliest, start + 1.0).unwrap_or(earliest);
+    let events = scan_phases(&log, from, start + seconds + LOG_MARGIN);
     if events.is_empty() {
         return fail(
             seconds,

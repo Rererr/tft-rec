@@ -117,7 +117,8 @@ fn build(
     if is_tockers_trials(&log, start - LOG_MARGIN, start + seconds) {
         return Ok(unmarked(&reader, video, seconds));
     }
-    let events = scan_phases(&log, start - LOG_MARGIN, start + seconds + LOG_MARGIN);
+    // 始まりに余裕を足すと、直前に終わった試合の最後の戦闘を拾う
+    let events = scan_phases(&log, start, start + seconds + LOG_MARGIN);
     if events.is_empty() {
         return fail(
             seconds,

@@ -162,6 +162,7 @@
   #stage { display:flex; flex-direction:column; min-height:0; padding:var(--s2) var(--s4) var(--s3); gap:var(--s3); }
   #videoWrap { position:relative; flex:1 1 auto; min-height:0; background:var(--ink); box-shadow:0 0 0 var(--px) var(--line), 0 calc(var(--px) * 2) 0 var(--px) var(--shadow); display:flex; }
   video { width:100%; height:100%; object-fit:contain; background:var(--ink); }
+  video.dark { filter:url(#tone); }
   #controls { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2) var(--s4); flex:0 0 auto; }
   #controls .grp { display:flex; align-items:center; gap:var(--s2); }
   #controls .spacer { flex:1 1 auto; }
@@ -342,6 +343,7 @@
     <button class="btn frame" id="reveal"><i data-icon="folder"></i>フォルダーで表示</button>
   </div>
   <div id="stage">
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="tone" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"></filter></svg>
     <div id="videoWrap"><video id="v" preload="metadata"></video><div id="playError" class="hidden" role="alert"></div></div>
     <div id="controls">
       <div class="grp">
@@ -1689,6 +1691,21 @@ function updatePosition() {
 }
 v.addEventListener("timeupdate", updatePosition);
 v.addEventListener("seeked", updatePosition);
+// WebView2 の一部のデコーダー（HEVC）は明るさの曲線の情報を落とし、ガンマ 2.2 として表示する。
+// そのままだと暗い部分が沈むので、曲線が伝わっていないときだけ sRGB の見え方に戻す
+$("tone").innerHTML = "<feComponentTransfer>" + ["R", "G", "B"].map((channel) => {
+  const table = Array.from({ length: 256 }, (_, i) => {
+    const x = i / 255;
+    return ((x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4) ** (1 / 2.2)).toFixed(4);
+  });
+  return `<feFunc${channel} type="table" tableValues="${table.join(" ")}"/>`;
+}).join("") + "</feComponentTransfer>";
+// loadeddata ではまだコマを読めないので、最初のコマが表示されたときに調べる
+v.addEventListener("loadstart", () => v.requestVideoFrameCallback(() => {
+  const frame = new VideoFrame(v);
+  v.classList.toggle("dark", frame.colorSpace.transfer === null);
+  frame.close();
+}));
 v.addEventListener("loadedmetadata", () => { if (!marks) renderTimeline(); updatePosition(); });
 v.addEventListener("error", () => {
   const code = v.error ? v.error.code : 0;
@@ -2253,7 +2270,9 @@ async function takeShot() {
   const target = Math.floor(v.currentTime * 1000) + "/" + enc(cur.name);
   try {
     const canvas = el("canvas"); canvas.width = v.videoWidth; canvas.height = v.videoHeight;
-    canvas.getContext("2d").drawImage(v, 0, 0);
+    const context = canvas.getContext("2d");
+    if (v.classList.contains("dark")) context.filter = "url(#tone)";
+    context.drawImage(v, 0, 0);
     const image = await new Promise((done) => canvas.toBlob(done, "image/png"));
     if (!image) throw new Error("画像を作れません");
     const res = await fetch("/api/shot/" + target, { method: "POST", body: image });

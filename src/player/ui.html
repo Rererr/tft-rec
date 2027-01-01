@@ -1287,17 +1287,20 @@ let lastJobsKey = "";
 
 /* ---------- 一覧 ---------- */
 let listError = "", listKey = "", listAsked = 0;
+let mustDraw = false;   // 必ず描く読み直しが、あとからの読み直しに追い越されても覚えておく
 // onlyIfChanged なら、内容が同じときは描き直さない（描き直すと、押しかけのボタンやキーボードの位置が失われる）
 async function loadList(onlyIfChanged = false) {
   const asked = ++listAsked;
+  if (!onlyIfChanged) mustDraw = true;
   let data, found, error = "";
   // 保存先のドライブが外れているときなど。理由を一覧に残し、設定からは変えられるようにする
   try { [data, found] = await Promise.all([api("/api/list"), api("/api/clips")]); }
   catch (e) { error = e.message; data = { entries: [], folder: "" }; found = []; }
   if (asked !== listAsked) return;   // あとから頼んだ読み直しに任せる
-  const key = JSON.stringify([error, data, found]);
-  if (onlyIfChanged && key === listKey) return;
-  listKey = key; listError = error;
+  // 録画中はサイズが増え続けるので、それだけでは描き直さない
+  const key = JSON.stringify([error, data.folder, data.entries.map((e) => e.analysis === "recording" ? { ...e, size: 0 } : e), found]);
+  if (!mustDraw && key === listKey) return;
+  mustDraw = false; listKey = key; listError = error;
   entries = data.entries; clips = found;
   $("folderInfo").textContent = data.folder;
   $("folderInfo").title = data.folder;

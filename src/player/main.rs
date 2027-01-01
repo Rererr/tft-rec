@@ -87,16 +87,6 @@ fn fail_dialog(message: &str) {
     }
 }
 
-/// 解析済みの録画の数を数えず、未解析のものだけを返す。
-fn unanalyzed(dir: &Path) -> Vec<String> {
-    tft_recorder::library::list(dir)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|e| !matches!(&e.analysis, tft_recorder::library::Analysis::Done(m) if m.status == Status::Done))
-        .map(|e| e.name)
-        .collect()
-}
-
 fn reveal(dir: &Path, name: Option<&str>) -> Result<(), String> {
     let mut command = std::process::Command::new("explorer");
     match name {
@@ -145,7 +135,7 @@ impl App {
                 named(&name)?;
                 self.server.jobs.enqueue(dir.join(name));
             }
-            Command::AnalyzeAll => unanalyzed(dir)
+            Command::AnalyzeAll => tft_recorder::library::unanalyzed(dir)?
                 .iter()
                 .for_each(|n| self.server.jobs.enqueue(dir.join(n))),
             Command::Reveal { name } => {

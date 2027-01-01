@@ -302,7 +302,7 @@
       <button class="btn frame flat" type="button" data-tab="clips" aria-pressed="false">クリップ</button>
     </div>
     <span id="folderInfo" class="muted aux"></span>
-    <button class="btn frame" id="analyzeAll"><i data-icon="analyze"></i>未解析をまとめて解析</button>
+    <button class="btn frame hidden" id="analyzeAll" title="解析に失敗したものも含みます"><i data-icon="analyze"></i><span id="analyzeText"></span></button>
     <button class="btn frame" id="openFolder"><i data-icon="folder"></i>フォルダーで表示</button>
     <button class="btn frame" id="openSettings"><i data-icon="gear"></i>設定</button>
   </header>
@@ -1309,6 +1309,8 @@ function statItem(text, kind, iconName) {
   s.append(text);
   return s;
 }
+// 解析を頼む必要が無いか（録画中のものは、終わると自動で解析される）
+function isAnalyzed(e) { return e.analysis === "done" || e.analysis === "recording"; }
 // 正常な状態（解析済み・元の画質）は出さない
 function statusItems(e) {
   const items = [];
@@ -1316,6 +1318,7 @@ function statusItems(e) {
   if (running) items.push(statItem("解析中 " + Math.round(jobs.current.progress * 100) + "%", "busy", "analyze"));
   else if (queued) items.push(statItem("解析待ち", "busy", "analyze"));
   else if (e.analysis === "failed" || e.analysis === "broken") items.push(statItem("解析失敗", "bad", "warn"));
+  else if (e.analysis === "recording") items.push(statItem("録画中", "busy"));
   else if (e.analysis !== "done") items.push(statItem("未解析"));
   const c = e.conversion;
   if (c.converting) items.push(statItem("変換中", "busy", "analyze"));
@@ -1333,7 +1336,11 @@ function renderList() {
   $("emptyLead").textContent = listError ? "録画の保存先を開けません" : "録画がまだありません";
   $("emptyNote").textContent = listError || "TFT の試合が終わると、ここに並びます。";
   $("noClips").classList.toggle("hidden", !showClips || clips.length > 0 || listError !== "");
-  $("analyzeAll").classList.toggle("hidden", showClips); $("openFolder").classList.toggle("hidden", showClips && !clips.length);
+  // すでに解析中・順番待ちのものは数えない
+  const left = entries.filter((e) => !isAnalyzed(e) && e.name !== jobs.current?.name && !jobs.queue.includes(e.name)).length;
+  $("analyzeAll").classList.toggle("hidden", showClips || !left);
+  $("analyzeText").textContent = "未解析の " + left + " 件を解析";
+  $("openFolder").classList.toggle("hidden", showClips && !clips.length);
   renderPicked();
   if (showClips) { grid.append(...clips.map(clipCard)); return; }
   for (const e of entries) {
@@ -1366,7 +1373,7 @@ function renderList() {
     }
     info.append(...statusItems(e));
     const act = el("div", "act");
-    if (e.analysis !== "done") { const an = el("button", "btn frame sm"); an.append(iconEl("analyze"), e.analysis === "missing" ? "解析する" : "再解析"); an.onclick = () => analyze(e.name); act.append(an); }
+    if (!isAnalyzed(e)) { const an = el("button", "btn frame sm"); an.append(iconEl("analyze"), e.analysis === "missing" ? "解析する" : "再解析"); an.onclick = () => analyze(e.name); act.append(an); }
     const label = el("label"); const cb = el("input"); cb.type = "checkbox"; cb.checked = e.conversion.skip; cb.disabled = e.analysis !== "done";
     cb.title = e.analysis === "done" ? "" : "解析が済むと選べます";
     cb.onchange = () => { send({ cmd: "skip", name: e.name, value: cb.checked }); e.conversion.skip = cb.checked; };
@@ -1460,6 +1467,8 @@ async function pollJobs() {
   if (finished || changed) renderBanner();
 }
 setInterval(pollJobs, 1000);
+// 試合から戻ってきたときに、「録画中」や「未解析」のまま残さない
+window.addEventListener("focus", () => { if (!cur && entries.some((e) => e.analysis !== "done")) loadList(); });
 
 /* ---------- 再生 ---------- */
 const v = $("v");

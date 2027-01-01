@@ -96,6 +96,7 @@ fn clip_name(encoded: &str) -> Option<String> {
 
 fn entry_json(entry: &Entry) -> Value {
     let (analysis, note, seconds, rank, defeats, unknown, conversion) = match &entry.analysis {
+        Analysis::Recording => ("recording", None, 0.0, None, 0, 0, Value::Null),
         Analysis::Missing => ("missing", None, 0.0, None, 0, 0, Value::Null),
         Analysis::Broken(message) => (
             "broken",

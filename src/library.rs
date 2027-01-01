@@ -131,16 +131,18 @@ mod tests {
     fn a_recording_in_progress_is_not_offered_for_analysis() {
         let dir = std::env::temp_dir().join(format!("tft-lib-writing-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let [writing, missing, failed, done] = [
+        let [writing, missing, failed, broken, done] = [
             "TFT 2026-12-29 07-11-18.mp4",
             "TFT 2026-12-28 22-00-00.mp4",
             "TFT 2026-12-27 10-00-00.mp4",
             "TFT 2026-12-26 10-00-00.mp4",
+            "TFT 2026-12-25 10-00-00.mp4",
         ];
-        for name in [missing, failed, done] {
+        for name in [missing, failed, broken, done] {
             std::fs::write(dir.join(name), b"x").unwrap();
         }
         marks::save(&dir.join(failed), &Marks::failed(1.0, "x".into())).unwrap();
+        std::fs::write(marks_path(&dir.join(broken)), b"{").unwrap();
         let analyzed = Marks {
             status: Status::Done,
             ..Marks::default()
@@ -153,10 +155,13 @@ mod tests {
         let entries = list(&dir).unwrap();
         assert!(matches!(entries[0].analysis, Analysis::Recording));
         assert!(matches!(entries[1].analysis, Analysis::Missing));
-        assert_eq!(unanalyzed(&dir).unwrap(), [missing, failed]);
+        assert_eq!(unanalyzed(&dir).unwrap(), [missing, failed, broken]);
 
         drop(writer);
-        assert_eq!(unanalyzed(&dir).unwrap(), [writing, missing, failed]);
+        assert_eq!(
+            unanalyzed(&dir).unwrap(),
+            [writing, missing, failed, broken]
+        );
         drop(reader);
         std::fs::remove_dir_all(&dir).unwrap();
     }

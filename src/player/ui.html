@@ -302,7 +302,7 @@
       <button class="btn frame flat" type="button" data-tab="clips" aria-pressed="false">クリップ</button>
     </div>
     <span id="folderInfo" class="muted aux"></span>
-    <button class="btn frame" id="analyzeAll"><i data-icon="analyze"></i>未解析をまとめて解析</button>
+    <button class="btn frame hidden" id="analyzeAll" title="解析に失敗したものも含みます"><i data-icon="analyze"></i><span id="analyzeText"></span></button>
     <button class="btn frame" id="openFolder"><i data-icon="folder"></i>フォルダーで表示</button>
     <button class="btn frame" id="openSettings"><i data-icon="gear"></i>設定</button>
   </header>
@@ -1286,12 +1286,21 @@ let entries = [];
 let lastJobsKey = "";
 
 /* ---------- 一覧 ---------- */
-let listError = "";
-async function loadList() {
-  let data, found;
+let listError = "", listKey = "", listAsked = 0;
+let mustDraw = false;   // 必ず描く読み直しが、あとからの読み直しに追い越されても覚えておく
+// onlyIfChanged なら、内容が同じときは描き直さない（描き直すと、押しかけのボタンやキーボードの位置が失われる）
+async function loadList(onlyIfChanged = false) {
+  const asked = ++listAsked;
+  if (!onlyIfChanged) mustDraw = true;
+  let data, found, error = "";
   // 保存先のドライブが外れているときなど。理由を一覧に残し、設定からは変えられるようにする
-  try { [data, found] = await Promise.all([api("/api/list"), api("/api/clips")]); listError = ""; }
-  catch (e) { listError = e.message; data = { entries: [], folder: "" }; found = []; }
+  try { [data, found] = await Promise.all([api("/api/list"), api("/api/clips")]); }
+  catch (e) { error = e.message; data = { entries: [], folder: "" }; found = []; }
+  if (asked !== listAsked) return;   // あとから頼んだ読み直しに任せる
+  // 録画中はサイズが増え続けるので、それだけでは描き直さない
+  const key = JSON.stringify([error, data.folder, data.entries.map((e) => e.analysis === "recording" ? { ...e, size: 0 } : e), found]);
+  if (!mustDraw && key === listKey) return;
+  mustDraw = false; listKey = key; listError = error;
   entries = data.entries; clips = found;
   $("folderInfo").textContent = data.folder;
   $("folderInfo").title = data.folder;
@@ -1309,6 +1318,8 @@ function statItem(text, kind, iconName) {
   s.append(text);
   return s;
 }
+// 解析を頼む必要が無いか（録画中のものは、終わると自動で解析される）
+function isAnalyzed(e) { return e.analysis === "done" || e.analysis === "recording"; }
 // 正常な状態（解析済み・元の画質）は出さない
 function statusItems(e) {
   const items = [];
@@ -1316,6 +1327,7 @@ function statusItems(e) {
   if (running) items.push(statItem("解析中 " + Math.round(jobs.current.progress * 100) + "%", "busy", "analyze"));
   else if (queued) items.push(statItem("解析待ち", "busy", "analyze"));
   else if (e.analysis === "failed" || e.analysis === "broken") items.push(statItem("解析失敗", "bad", "warn"));
+  else if (e.analysis === "recording") items.push(statItem("録画中", "busy"));
   else if (e.analysis !== "done") items.push(statItem("未解析"));
   const c = e.conversion;
   if (c.converting) items.push(statItem("変換中", "busy", "analyze"));
@@ -1333,7 +1345,11 @@ function renderList() {
   $("emptyLead").textContent = listError ? "録画の保存先を開けません" : "録画がまだありません";
   $("emptyNote").textContent = listError || "TFT の試合が終わると、ここに並びます。";
   $("noClips").classList.toggle("hidden", !showClips || clips.length > 0 || listError !== "");
-  $("analyzeAll").classList.toggle("hidden", showClips); $("openFolder").classList.toggle("hidden", showClips && !clips.length);
+  // すでに解析中・順番待ちのものは数えない
+  const left = entries.filter((e) => !isAnalyzed(e) && e.name !== jobs.current?.name && !jobs.queue.includes(e.name)).length;
+  $("analyzeAll").classList.toggle("hidden", showClips || !left);
+  $("analyzeText").textContent = "未解析の " + left + " 件を解析";
+  $("openFolder").classList.toggle("hidden", showClips && !clips.length);
   renderPicked();
   if (showClips) { grid.append(...clips.map(clipCard)); return; }
   for (const e of entries) {
@@ -1366,7 +1382,7 @@ function renderList() {
     }
     info.append(...statusItems(e));
     const act = el("div", "act");
-    if (e.analysis !== "done") { const an = el("button", "btn frame sm"); an.append(iconEl("analyze"), e.analysis === "missing" ? "解析する" : "再解析"); an.onclick = () => analyze(e.name); act.append(an); }
+    if (!isAnalyzed(e)) { const an = el("button", "btn frame sm"); an.append(iconEl("analyze"), e.analysis === "missing" ? "解析する" : "再解析"); an.onclick = () => analyze(e.name); act.append(an); }
     const label = el("label"); const cb = el("input"); cb.type = "checkbox"; cb.checked = e.conversion.skip; cb.disabled = e.analysis !== "done";
     cb.title = e.analysis === "done" ? "" : "解析が済むと選べます";
     cb.onchange = () => { send({ cmd: "skip", name: e.name, value: cb.checked }); e.conversion.skip = cb.checked; };
@@ -1460,6 +1476,12 @@ async function pollJobs() {
   if (finished || changed) renderBanner();
 }
 setInterval(pollJobs, 1000);
+// 試合から戻ってきたときに、終わった試合を一覧に出す。戻るために押したボタンが効くよう、押し終わるのを待つ
+window.addEventListener("focus", () => setTimeout(() => { if (!cur) loadList(true); }, 300));
+// 録画と、そのあとの自動の解析は別のプロセスで進むので、終わるまで見に行く（試合中など、窓を使っていない間は休む）
+setInterval(() => {
+  if (!cur && document.hasFocus() && entries.some((e) => e.analysis === "recording" || e.analysis === "missing")) loadList(true);
+}, 5000);
 
 /* ---------- 再生 ---------- */
 const v = $("v");
@@ -1628,16 +1650,18 @@ function renderBanner() {
   const running = jobs.current && jobs.current.name === cur.name, queued = jobs.queue.includes(cur.name);
   if (marksState === "done" && !running && !queued) { b.classList.add("hidden"); return; }
   b.classList.remove("hidden"); b.replaceChildren();
+  const recording = marksState === "missing" && cur.entry?.analysis === "recording";
   const bad = !(running || queued) && (marksState === "broken" || marksState === "failed");
   b.classList.toggle("bad", bad);
   const text = running || queued ? "解析しています。動画はそのまま見られます。"
+    : recording ? "録画中です。試合が終わると自動で解析します。"
     : marksState === "missing" ? "この録画には目印がありません（未解析）。動画はそのまま再生できます。"
     : marksState === "broken" ? "目印のファイルが壊れています: " + marksMessage
     : "解析に失敗しました: " + marksMessage;
   const head = el("div", "head"); head.append(iconEl(bad ? "warn" : "analyze"), el("div", "", text)); b.append(head);
   if (running) { const bar = el("div", "gauge"); const inner = el("div"); inner.style.width = Math.round(jobs.current.progress * 100) + "%"; bar.append(inner); b.append(bar); b.append(el("div", "muted", jobs.current.message)); }
   else if (queued) b.append(el("div", "muted", "順番待ちです"));
-  else { const btn = el("button", "btn frame primary", marksState === "missing" ? "この録画を解析する" : "再解析"); btn.onclick = () => analyze(cur.name); b.append(btn); }
+  else if (!recording) { const btn = el("button", "btn frame primary", marksState === "missing" ? "この録画を解析する" : "再解析"); btn.onclick = () => analyze(cur.name); b.append(btn); }
 }
 
 function playDefeats() {

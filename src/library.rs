@@ -1,8 +1,10 @@
 //! 録画フォルダーの一覧。新しい順に、目印の状態といっしょに返す。
 
 use crate::clock::started_at;
-use crate::marks::{self, Loaded, Marks, marks_path, thumb_path};
+use crate::marks::{self, Loaded, Marks, Status, marks_path, thumb_path};
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use windows::Win32::Foundation::ERROR_SHARING_VIOLATION;
 
 /// 録画ファイルの名前（`TFT 2026-12-29 07-11-18.mp4`）か。変換の一時ファイルなどは含まない。
 pub fn is_recording(name: &str) -> bool {
@@ -11,6 +13,8 @@ pub fn is_recording(name: &str) -> bool {
 
 #[derive(Debug)]
 pub enum Analysis {
+    /// 録画中で、まだ解析できない
+    Recording,
     Missing,
     Broken(String),
     Done(Box<Marks>),
@@ -24,6 +28,29 @@ pub struct Entry {
     pub size: u64,
     pub analysis: Analysis,
     pub has_thumb: bool,
+}
+
+/// 書き込み中のファイルか（書き込みを許さない共有の指定では開けないことで見分ける）。
+fn is_being_written(path: &Path) -> bool {
+    const SHARE_READ_AND_DELETE: u32 = 0x1 | 0x4;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(SHARE_READ_AND_DELETE)
+        .open(path)
+        .is_err_and(|e| e.raw_os_error() == Some(ERROR_SHARING_VIOLATION.0 as i32))
+}
+
+/// 解析が済んでいない録画（失敗したものを含み、録画中のものは含まない）の名前。
+pub fn unanalyzed(dir: &Path) -> Result<Vec<String>, String> {
+    Ok(list(dir)?
+        .into_iter()
+        .filter(|e| match &e.analysis {
+            Analysis::Recording => false,
+            Analysis::Missing | Analysis::Broken(_) => true,
+            Analysis::Done(marks) => marks.status == Status::Failed,
+        })
+        .map(|e| e.name)
+        .collect())
 }
 
 /// 録画を新しい順に並べる。読めないフォルダーは Err。
@@ -42,6 +69,7 @@ pub fn list(dir: &Path) -> Result<Vec<Entry>, String> {
             let size = entry.metadata().ok()?.len();
             let path = entry.path();
             let analysis = match marks::load(&path) {
+                Loaded::Missing if is_being_written(&path) => Analysis::Recording,
                 Loaded::Missing => Analysis::Missing,
                 Loaded::Broken(e) => Analysis::Broken(e),
                 Loaded::Ok(marks) => Analysis::Done(marks),
@@ -96,6 +124,45 @@ mod tests {
         // 壊れた目印は未解析と区別して出す
         assert!(matches!(entries[0].analysis, Analysis::Broken(_)));
         assert!(matches!(entries[1].analysis, Analysis::Missing));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_recording_in_progress_is_not_offered_for_analysis() {
+        let dir = std::env::temp_dir().join(format!("tft-lib-writing-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let [writing, missing, failed, broken, done] = [
+            "TFT 2026-12-29 07-11-18.mp4",
+            "TFT 2026-12-28 22-00-00.mp4",
+            "TFT 2026-12-27 10-00-00.mp4",
+            "TFT 2026-12-26 10-00-00.mp4",
+            "TFT 2026-12-25 10-00-00.mp4",
+        ];
+        for name in [missing, failed, broken, done] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        marks::save(&dir.join(failed), &Marks::failed(1.0, "x".into())).unwrap();
+        std::fs::write(marks_path(&dir.join(broken)), b"{").unwrap();
+        let analyzed = Marks {
+            status: Status::Done,
+            ..Marks::default()
+        };
+        marks::save(&dir.join(done), &analyzed).unwrap();
+        let writer = std::fs::File::create(dir.join(writing)).unwrap();
+        // 再生や解析で読んでいるだけのものは、録画中とみなさない
+        let reader = std::fs::File::open(dir.join(missing)).unwrap();
+
+        let entries = list(&dir).unwrap();
+        assert!(matches!(entries[0].analysis, Analysis::Recording));
+        assert!(matches!(entries[1].analysis, Analysis::Missing));
+        assert_eq!(unanalyzed(&dir).unwrap(), [missing, failed, broken]);
+
+        drop(writer);
+        assert_eq!(
+            unanalyzed(&dir).unwrap(),
+            [writing, missing, failed, broken]
+        );
+        drop(reader);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
